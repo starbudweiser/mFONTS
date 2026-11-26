@@ -6,39 +6,6 @@
 	<string>en</string>
 	<key>CFBundleDisplayName</key>
 	<string>mFONTS</string>
-	<key>CFBundleDocumentTypes</key>
-	<array>
-		<dict>
-			<key>CFBundleTypeExtensions</key>
-			<array>
-				<string>psd</string>
-				<string>psb</string>
-				<string>ai</string>
-				<string>indd</string>
-				<string>idml</string>
-				<string>pdf</string>
-				<string>eps</string>
-				<string>pages</string>
-				<string>key</string>
-				<string>numbers</string>
-				<string>docx</string>
-				<string>pptx</string>
-				<string>xlsx</string>
-				<string>aep</string>
-				<string>aepx</string>
-				<string>sketch</string>
-				<string>prproj</string>
-				<string>mogrt</string>
-				<string>drp</string>
-			</array>
-			<key>CFBundleTypeName</key>
-			<string>Document avec polices</string>
-			<key>CFBundleTypeRole</key>
-			<string>Viewer</string>
-			<key>LSHandlerRank</key>
-			<string>Alternate</string>
-		</dict>
-	</array>
 	<key>CFBundleExecutable</key>
 	<string>mFONTS</string>
 	<key>CFBundleIconFile</key>

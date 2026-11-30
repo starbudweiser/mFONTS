@@ -61,17 +61,21 @@ final class Downloads: ObservableObject {
 
     private func finish(_ id: UUID, file: URL, suggestedName: String, family: String, source: String, license: String, page: URL?) async throws {
         let safe = family.replacingOccurrences(of: "/", with: "-").replacingOccurrences(of: ":", with: "-")
+        // Le dossier de destination est remplacé : un nom vide ou commençant par un point viserait autre chose.
+        guard !safe.isEmpty, !safe.hasPrefix(".") else { throw URLError(.cannotCreateFile) }
         let dest = Self.folder.appendingPathComponent(safe, isDirectory: true)
         let found = try await Task.detached(priority: .userInitiated) { try Self.unpack(file, suggestedName: suggestedName, into: dest) }.value
         guard found > 0 else { throw NSError(domain: "mFONTS", code: 1, userInfo: [NSLocalizedDescriptionKey: L.t("find.dl.nofont")]) }
         var x = FontExtra(); x.license = L.t("lic." + license); x.licenseURL = page?.absoluteString ?? ""; x.notes = L.t("find.dl.source", source)
         let cat = Catalog.shared
+        // Les anciens fichiers ont été désactivés avant remplacement : la base doit le savoir.
+        try cat.disable(paths: cat.fonts.filter { $0.path.hasPrefix(dest.path + "/") }.map(\.path))
         let n = cat.addFiles([dest], library: Self.libraryRec, extra: x)
         let ids = cat.fonts.filter { $0.path.hasPrefix(dest.path) }
         update(id) { $0.state = .done(count: n); $0.fontIDs = ids.map(\.id) }
         if UserDefaults.standard.object(forKey: "dlActivate") as? Bool ?? true, !ids.isEmpty {
             cat.setActive(ids, on: true)
-            update(id) { $0.activated = true }
+            update(id) { $0.activated = !ids.allSatisfy { FontGuard.isProtected($0.url) } }
         }
     }
 
@@ -92,6 +96,7 @@ final class Downloads: ObservableObject {
         } else {
             try fm.copyItem(at: file, to: work.appendingPathComponent(suggestedName))
         }
+        FontRelease.prepareRemoval(dest)
         try? fm.removeItem(at: dest); try fm.createDirectory(at: dest, withIntermediateDirectories: true)
         var n = 0
         let root = work.resolvingSymlinksInPath().path
@@ -121,7 +126,8 @@ extension Downloads {
     func activate(_ id: UUID) {
         guard let it = items.first(where: { $0.id == id }) else { return }
         let ids = Set(it.fontIDs)
-        Catalog.shared.setActive(Catalog.shared.fonts.filter { ids.contains($0.id) }, on: true)
-        update(id) { $0.activated = true }
+        let list = Catalog.shared.fonts.filter { ids.contains($0.id) }
+        Catalog.shared.setActive(list, on: true)
+        update(id) { $0.activated = !list.allSatisfy { FontGuard.isProtected($0.url) } }
     }
 }

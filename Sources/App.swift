@@ -4,6 +4,13 @@ import AppKit
 import WebKit
 
 @main
+enum Main {
+    @MainActor static func main() {
+        if FontCLI.run(CommandLine.arguments) { exit(0) }
+        MFontsApp.main()
+    }
+}
+
 struct MFontsApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) var delegate
     var body: some Scene { Settings { EmptyView() } }
@@ -125,6 +132,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         makeWindow()
         Self.applyPresence()
         if background { window?.orderOut(nil); NSApp.setActivationPolicy(.accessory); installStatusItem() }
+        Catalog.shared.checkFilesAtLaunch()
         AutoActivator.shared.applyWatch()
         if PluginInstaller.anyInstalled { Bridge.shared.start() }
         timer = Timer.scheduledTimer(withTimeInterval: 600, repeats: true) { _ in Task { @MainActor in Updater.shared.tick(); PortalCatalog.shared.tick() } }

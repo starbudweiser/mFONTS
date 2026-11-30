@@ -4,18 +4,20 @@ import CoreText
 import SwiftUI
 
 enum Activation {
-    static func set(_ f: FontRec, on: Bool, persistent: Bool) -> Bool {
-        var err: Unmanaged<CFError>?
-        let scope: CTFontManagerScope = persistent ? .persistent : .session
-        let ok = on ? CTFontManagerRegisterFontsForURL(f.url as CFURL, scope, &err) : CTFontManagerUnregisterFontsForURL(f.url as CFURL, scope, &err)
-        if ok { return true }
-        let code = (err?.takeRetainedValue() as Error? as NSError?)?.code ?? 0
-        return code == 105 || code == 201          // déjà activée / déjà désactivée
-    }
+    enum Outcome { case ok, failed, protected }
 
-    /// Activation en lot ; renvoie les polices réellement actives.
-    static func setMany(_ list: [FontRec], persistent: Bool) -> [FontRec] {
-        list.filter { set($0, on: true, persistent: persistent) }
+    /// Seul endroit qui active ou désactive. Un doublon d'une police critique de macOS est refusé
+    /// tant que `allowCritical` n'est pas donné par une confirmation explicite.
+    static func set(_ f: FontRec, on: Bool, persistent: Bool, allowCritical: Bool = false) -> Outcome {
+        if !on {
+            if case .failed = FontRelease.unregister(f.url) { return .failed }
+            return .ok
+        }
+        if !allowCritical && FontGuard.isProtected(f.url) { return .protected }
+        var err: Unmanaged<CFError>?
+        if CTFontManagerRegisterFontsForURL(f.url as CFURL, persistent ? .persistent : .session, &err) { return .ok }
+        let code = (err?.takeRetainedValue() as Error? as NSError?)?.code ?? 0
+        return code == CTFontManagerError.alreadyRegistered.rawValue ? .ok : .failed
     }
 }
 

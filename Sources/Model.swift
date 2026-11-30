@@ -20,6 +20,8 @@ struct FontRec: Identifiable, Hashable, Sendable {
     var lastUsed: Double
     var cls: String = ""
     var langs: String = ""
+    /// Fichier absent au dernier contrôle.
+    var missing = false
     var url: URL { URL(fileURLWithPath: path) }
 }
 
@@ -116,6 +118,7 @@ final class Catalog: ObservableObject {
                 "CREATE TABLE IF NOT EXISTS autoActive(font TEXT PRIMARY KEY, doc TEXT, app TEXT, at REAL)",
             ] { try db.exec(sql) }
             try? db.exec("ALTER TABLE font ADD COLUMN cls TEXT DEFAULT ''")
+            try? db.exec("ALTER TABLE font ADD COLUMN missing INT DEFAULT 0")
             if !UserDefaults.standard.bool(forKey: "clsV2") { try? db.exec("UPDATE font SET cls=''"); UserDefaults.standard.set(true, forKey: "clsV2") }
             expireAutoActive()
             reload()
@@ -127,10 +130,10 @@ final class Catalog: ObservableObject {
 
     func reload() {
         var f: [FontRec] = []
-        try? db.query("SELECT id,lib,family,style,full,ps,path,type,designer,weight,italic,enabled,starred,lastUsed,COALESCE(cls,''),COALESCE(langs,'') FROM font") { r in
+        try? db.query("SELECT id,lib,family,style,full,ps,path,type,designer,weight,italic,enabled,starred,lastUsed,COALESCE(cls,''),COALESCE(langs,''),COALESCE(missing,0) FROM font") { r in
             f.append(FontRec(id: r.text(0), lib: r.text(1), family: r.text(2), style: r.text(3), full: r.text(4), ps: r.text(5), path: r.text(6),
                              type: r.text(7), designer: r.text(8), weight: r.int(9), italic: r.int(10) != 0, enabled: r.int(11) != 0,
-                             starred: r.int(12) != 0, lastUsed: r.double(13), cls: r.text(14), langs: r.text(15)))
+                             starred: r.int(12) != 0, lastUsed: r.double(13), cls: r.text(14), langs: r.text(15), missing: r.int(16) != 0))
         }
         fonts = f
         var l: [LibRec] = []; try? db.query("SELECT id,name,color FROM library ORDER BY name COLLATE NOCASE") { l.append(LibRec(id: $0.text(0), name: $0.text(1), color: $0.text(2))) }
@@ -271,22 +274,25 @@ final class Catalog: ObservableObject {
     /// Progression d'une activation en lot : (faites, total, activation ?).
     @Published private(set) var activating: (done: Int, total: Int, on: Bool)?
 
-    func setActive(_ list: [FontRec], on: Bool, session: Bool = false, auto: (doc: String, app: String)? = nil) {
+    /// Dernières polices refusées par la protection : une confirmation explicite peut les activer (`allowCritical`).
+    @Published var protectedFonts: [FontRec] = []
+
+    func setActive(_ list: [FontRec], on: Bool, session: Bool = false, auto: (doc: String, app: String)? = nil, allowCritical: Bool = false) {
         let todo = list.filter { $0.enabled != on }
         guard !todo.isEmpty else { return }
-        if activating != nil { DispatchQueue.main.asyncAfter(deadline: .now() + 1) { self.setActive(list, on: on, session: session, auto: auto) }; return }
+        if activating != nil { DispatchQueue.main.asyncAfter(deadline: .now() + 1) { self.setActive(list, on: on, session: session, auto: auto, allowCritical: allowCritical) }; return }
         let persistent = session ? false : Prefs.persistent
         // Petit lot (double-clic, famille) : immédiat. Gros lot (bibliothèque, collection) : en tâche de fond, avec progression.
         if todo.count <= 40 {
-            finishActivation(todo.map { ($0, Activation.set($0, on: on, persistent: persistent)) }, on: on, auto: auto)
+            finishActivation(todo.map { ($0, Activation.set($0, on: on, persistent: persistent, allowCritical: allowCritical)) }, on: on, auto: auto)
             return
         }
         activating = (0, todo.count, on)
         Task.detached(priority: .userInitiated) {
-            var res: [(FontRec, Bool)] = []
+            var res: [(FontRec, Activation.Outcome)] = []
             res.reserveCapacity(todo.count)
             for (i, f) in todo.enumerated() {
-                res.append((f, Activation.set(f, on: on, persistent: persistent)))
+                res.append((f, Activation.set(f, on: on, persistent: persistent, allowCritical: allowCritical)))
                 if i % 25 == 24 { let n = i + 1; await MainActor.run { self.activating = (n, todo.count, on) } }
             }
             let result = res
@@ -294,15 +300,22 @@ final class Catalog: ObservableObject {
         }
     }
 
-    private func finishActivation(_ res: [(FontRec, Bool)], on: Bool, auto: (doc: String, app: String)?) {
+    private func finishActivation(_ outcomes: [(FontRec, Activation.Outcome)], on: Bool, auto: (doc: String, app: String)?) {
+        let res = outcomes.map { ($0.0, $0.1 == .ok) }
+        let refused = outcomes.filter { $0.1 == .protected }.map(\.0)
         let now = Date().timeIntervalSince1970
         try? db.transaction {
             for (f, ok) in res where ok { try? db.exec("UPDATE font SET enabled=?, lastUsed=? WHERE id=?", [on, on ? now : f.lastUsed, f.id]) }
         }
         if on, let auto { try? db.transaction { for (f, ok) in res where ok { try? db.exec("INSERT OR REPLACE INTO autoActive(font,doc,app,at) VALUES(?,?,?,?)", [f.id, auto.doc, auto.app, now]) } } }
         if !on { try? db.transaction { for (f, ok) in res where ok { try? db.exec("DELETE FROM autoActive WHERE font=?", [f.id]) } } }
-        let failed = res.filter { !$0.1 }.count
+        let failed = outcomes.filter { $0.1 == .failed }.count
         if failed > 0 { lastError = L.t("err.activation", failed) }
+        // L'activation à la demande refuse en silence : aucune fenêtre ne surgit pendant l'ouverture d'un document.
+        if !refused.isEmpty, auto == nil {
+            protectedFonts = refused
+            lastError = L.t("health.blocked", Set(refused.map(\.family)).sorted().joined(separator: ", "))
+        }
         reload()
     }
 
@@ -328,7 +341,7 @@ final class Catalog: ObservableObject {
             let r = DocFonts.resolve(url, index: index, systemNames: sys)
             await MainActor.run {
                 let ids = Set(r.ids)
-                let todo = self.fonts.filter { ids.contains($0.id) && !$0.enabled }
+                let todo = self.fonts.filter { ids.contains($0.id) && !$0.enabled && !FontGuard.isProtected($0.url) }
                 if !todo.isEmpty { self.setActive(todo, on: true, session: true, auto: (url.lastPathComponent, app)) }
                 completion(todo.count, r.missing)
             }
@@ -385,6 +398,39 @@ final class Catalog: ObservableObject {
     func fontTagsFor(_ f: FontRec) -> [TagRec] { tags.filter { tagFonts[$0.id]?.contains(f.id) ?? false } }
     func fontCollsFor(_ f: FontRec) -> [CollRec] { collections.filter { collFonts[$0.id]?.contains(f.id) ?? false } }
 
+    // MARK: fichiers disparus
+
+    /// Désactive par CoreText les polices en base dont le fichier est absent et les marque manquantes.
+    /// Renvoie le nombre de polices manquantes.
+    @discardableResult
+    func reconcileFiles(includeUnmounted: Bool = true) async throws -> Int {
+        let paths = try FontStore.paths(db)
+        let gone = await Task.detached(priority: .utility) {
+            Dictionary(uniqueKeysWithValues: FontHealth.missing(paths).map { ($0.path, $0.reason) })
+        }.value
+        for path in try FontStore.apply(db, checked: Set(paths), gone: gone, includeUnmounted: includeUnmounted) {
+            _ = FontRelease.unregister(URL(fileURLWithPath: path))
+        }
+        reload()
+        return fonts.filter(\.missing).count
+    }
+
+    /// Au lancement. Un disque externe peut monter après l'ouverture de session : on lui laisse une minute.
+    func checkFilesAtLaunch() {
+        Task {
+            do {
+                try await reconcileFiles(includeUnmounted: false)
+                try await Task.sleep(nanoseconds: 60_000_000_000)
+                try await reconcileFiles()
+            } catch { lastError = error.localizedDescription }
+        }
+    }
+
+    func disable(paths: [String]) throws {
+        try FontStore.disable(db, paths: paths)
+        reload()
+    }
+
     // MARK: import
 
     func apply(_ p: ImportPayload, options o: ImportOptions) -> ImportReport {
@@ -415,7 +461,11 @@ final class Catalog: ObservableObject {
         reload(); classify()
         if o.activate {
             let want = fonts.filter { p.activeIDs.contains($0.id) && !$0.enabled }
-            let ok = Activation.setMany(want, persistent: Prefs.persistent)
+            let persistent = Prefs.persistent
+            let outcomes = want.map { ($0, Activation.set($0, on: true, persistent: persistent)) }
+            let ok = outcomes.filter { $0.1 == .ok }.map(\.0)
+            let refused = outcomes.filter { $0.1 == .protected }.map(\.0)
+            if !refused.isEmpty { protectedFonts = refused; rep.errors.append(L.t("health.blocked", Set(refused.map(\.family)).sorted().joined(separator: ", "))) }
             try? db.transaction { for f in ok { try? db.exec("UPDATE font SET enabled=1 WHERE id=?", [f.id]) } }
             rep.activated = ok.count
             reload()

@@ -20,6 +20,8 @@ enum L {
     static let tables: [String: [String: String]] = ["fr": fr, "en": en, "es": es, "it": it]
 
     private static let fr: [String: String] = [
+        "health.blocked": "%@ : activation refusée. macOS fournit déjà cette police, et un doublon peut faire afficher des [?] dans Mail et sur les pages web.",
+        "health.mail.open": "Mail ne s'est pas fermé. Quittez-le puis rouvrez-le.",
         "app.tagline": "Gestionnaire de polices personnel : bibliothèques, collections, activation et aperçu.",
         "menu.open": "Ouvrir mFONTS", "menu.about": "À propos de mFONTS", "menu.quit": "Quitter mFONTS", "menu.settings": "Réglages…",
         "menu.deactivateAll": "Désactiver toutes les polices", "menu.active": "mFONTS · %d polices actives", "menu.recent": "Récentes", "menu.none": "Aucune police récente",
@@ -66,6 +68,8 @@ enum L {
     ]
 
     private static let en: [String: String] = [
+        "health.blocked": "%@ was not activated. macOS already provides this font, and a duplicate can make Mail and web pages show [?].",
+        "health.mail.open": "Mail did not quit. Quit it, then open it again.",
         "app.tagline": "Personal font manager: libraries, collections, activation and preview.",
         "menu.open": "Open mFONTS", "menu.about": "About mFONTS", "menu.quit": "Quit mFONTS", "menu.settings": "Settings…",
         "menu.deactivateAll": "Deactivate all fonts", "menu.active": "mFONTS · %d active fonts", "menu.recent": "Recent", "menu.none": "No recent fonts",
@@ -112,6 +116,8 @@ enum L {
     ]
 
     private static let es: [String: String] = [
+        "health.blocked": "%@: no se ha activado. macOS ya incluye esta fuente y un duplicado puede hacer que Mail y las páginas web muestren [?].",
+        "health.mail.open": "Mail no se ha cerrado. Ciérralo y vuelve a abrirlo.",
         "app.tagline": "Gestor de fuentes personal: bibliotecas, colecciones, activación y vista previa.",
         "menu.open": "Abrir mFONTS", "menu.about": "Acerca de mFONTS", "menu.quit": "Salir de mFONTS", "menu.settings": "Ajustes…",
         "menu.deactivateAll": "Desactivar todas las fuentes", "menu.active": "mFONTS · %d fuentes activas", "menu.recent": "Recientes", "menu.none": "Ninguna fuente reciente",
@@ -158,6 +164,8 @@ enum L {
     ]
 
     private static let it: [String: String] = [
+        "health.blocked": "%@: attivazione rifiutata. macOS include già questo font e un doppione può far comparire [?] in Mail e nelle pagine web.",
+        "health.mail.open": "Mail non si è chiuso. Chiudilo e riaprilo.",
         "app.tagline": "Gestore di font personale: librerie, raccolte, attivazione e anteprima.",
         "menu.open": "Apri mFONTS", "menu.about": "Informazioni su mFONTS", "menu.quit": "Esci da mFONTS", "menu.settings": "Impostazioni…",
         "menu.deactivateAll": "Disattiva tutti i font", "menu.active": "mFONTS · %d font attivi", "menu.recent": "Recenti", "menu.none": "Nessun font recente",

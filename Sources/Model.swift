@@ -44,7 +44,7 @@ struct Family: Identifiable {
 }
 
 enum Sidebar: Hashable {
-    case all, favorites, active, inactive, duplicates, recent, auto
+    case all, favorites, active, inactive, duplicates, recent, auto, health
     case library(String), collection(String), tag(String)
 }
 
@@ -159,6 +159,7 @@ final class Catalog: ObservableObject {
         case .duplicates: return dupPS.contains(f.ps)
         case .recent: return f.lastUsed > 0
         case .auto: return autoFonts[f.id] != nil
+        case .health: return false
         case .library(let id): return f.lib == id
         case .collection(let id): return collFonts[id]?.contains(f.id) ?? false
         case .tag(let id): return tagFonts[id]?.contains(f.id) ?? false
@@ -274,8 +275,9 @@ final class Catalog: ObservableObject {
     /// Progression d'une activation en lot : (faites, total, activation ?).
     @Published private(set) var activating: (done: Int, total: Int, on: Bool)?
 
-    /// Dernières polices refusées par la protection : une confirmation explicite peut les activer (`allowCritical`).
-    @Published var protectedFonts: [FontRec] = []
+    /// Polices refusées par la protection : une confirmation explicite peut les activer (`allowCritical`).
+    struct Blocked { let fonts: [FontRec]; let others: Int; let session: Bool }
+    @Published var blocked: Blocked?
 
     func setActive(_ list: [FontRec], on: Bool, session: Bool = false, auto: (doc: String, app: String)? = nil, allowCritical: Bool = false) {
         let todo = list.filter { $0.enabled != on }
@@ -284,7 +286,7 @@ final class Catalog: ObservableObject {
         let persistent = session ? false : Prefs.persistent
         // Petit lot (double-clic, famille) : immédiat. Gros lot (bibliothèque, collection) : en tâche de fond, avec progression.
         if todo.count <= 40 {
-            finishActivation(todo.map { ($0, Activation.set($0, on: on, persistent: persistent, allowCritical: allowCritical)) }, on: on, auto: auto)
+            finishActivation(todo.map { ($0, Activation.set($0, on: on, persistent: persistent, allowCritical: allowCritical)) }, on: on, session: session, auto: auto)
             return
         }
         activating = (0, todo.count, on)
@@ -296,11 +298,11 @@ final class Catalog: ObservableObject {
                 if i % 25 == 24 { let n = i + 1; await MainActor.run { self.activating = (n, todo.count, on) } }
             }
             let result = res
-            await MainActor.run { self.activating = nil; self.finishActivation(result, on: on, auto: auto) }
+            await MainActor.run { self.activating = nil; self.finishActivation(result, on: on, session: session, auto: auto) }
         }
     }
 
-    private func finishActivation(_ outcomes: [(FontRec, Activation.Outcome)], on: Bool, auto: (doc: String, app: String)?) {
+    private func finishActivation(_ outcomes: [(FontRec, Activation.Outcome)], on: Bool, session: Bool, auto: (doc: String, app: String)?) {
         let res = outcomes.map { ($0.0, $0.1 == .ok) }
         let refused = outcomes.filter { $0.1 == .protected }.map(\.0)
         let now = Date().timeIntervalSince1970
@@ -313,8 +315,7 @@ final class Catalog: ObservableObject {
         if failed > 0 { lastError = L.t("err.activation", failed) }
         // L'activation à la demande refuse en silence : aucune fenêtre ne surgit pendant l'ouverture d'un document.
         if !refused.isEmpty, auto == nil {
-            protectedFonts = refused
-            lastError = L.t("health.blocked", Set(refused.map(\.family)).sorted().joined(separator: ", "))
+            blocked = Blocked(fonts: refused, others: res.filter(\.1).count, session: session)
         }
         reload()
     }
@@ -465,7 +466,7 @@ final class Catalog: ObservableObject {
             let outcomes = want.map { ($0, Activation.set($0, on: true, persistent: persistent)) }
             let ok = outcomes.filter { $0.1 == .ok }.map(\.0)
             let refused = outcomes.filter { $0.1 == .protected }.map(\.0)
-            if !refused.isEmpty { protectedFonts = refused; rep.errors.append(L.t("health.blocked", Set(refused.map(\.family)).sorted().joined(separator: ", "))) }
+            if !refused.isEmpty { blocked = Blocked(fonts: refused, others: ok.count, session: false); rep.errors.append(L.t("health.blocked", Set(refused.map(\.family)).sorted().joined(separator: ", "))) }
             try? db.transaction { for f in ok { try? db.exec("UPDATE font SET enabled=1 WHERE id=?", [f.id]) } }
             rep.activated = ok.count
             reload()

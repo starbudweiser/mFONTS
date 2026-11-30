@@ -9,7 +9,12 @@ if [ -n "${DEV:-}" ]; then NAME="mFONTS dev"; BID="fr.stephan.mfonts.dev"; else 
 APP="$NAME.app"
 rm -rf "$APP" build
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
-swiftc -O -swift-version 5 -parse-as-library -target arm64-apple-macos15 -o "$APP/Contents/MacOS/mFONTS" Sources/*.swift
+# Universel (Apple Silicon et Intel), macOS 14 ou plus récent.
+mkdir -p build
+for arch in arm64 x86_64; do
+  swiftc -O -swift-version 5 -parse-as-library -target $arch-apple-macos14 -o "build/mFONTS-$arch" Sources/*.swift
+done
+lipo -create build/mFONTS-arm64 build/mFONTS-x86_64 -output "$APP/Contents/MacOS/mFONTS"
 cp assets/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
 cp -R Resources/plugins "$APP/Contents/Resources/plugins"
 cp Resources/portals.json "$APP/Contents/Resources/portals.json"

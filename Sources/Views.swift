@@ -21,6 +21,11 @@ enum Theme {
     static let ctl = dyn(0x2c2c31, 0xe8e8ef)
     static let t2 = dyn(0x98989f, 0x6b6b78)
     static let ok = dyn(0x30d158, 0x2fb36a)
+    // Santé des polices : texte et états lisibles dans les deux thèmes.
+    static let text = dyn(0xf5f5f7, 0x1d1d1f)
+    static let good = dyn(0x30d158, 0x1d7f45)
+    static let warn = dyn(0xff9f0a, 0xa85a00)
+    static let bad = dyn(0xff453a, 0xc4261d)
 }
 
 extension Notification.Name { static let toggleFinder = Notification.Name("mfonts.toggleFinder") }
@@ -91,6 +96,7 @@ struct MainView: View {
             SidebarView().frame(width: 230)
             Rectangle().fill(Theme.line).frame(width: 1)
             ZStack(alignment: .trailing) {
+            if cat.selection == .health { HealthView() } else {
             VStack(spacing: 0) {
                 toolbar
                 if showFilters { FilterBar() }
@@ -112,10 +118,12 @@ struct MainView: View {
                     Text(L.t("stat.shown", cat.visible.count))
                 }.font(.system(size: 12)).foregroundStyle(Theme.t2).padding(.horizontal, 14).padding(.vertical, 8)
             }
+            }
             if showFinder { FindDrawer(isPresented: $showFinder).transition(.move(edge: .trailing)) }
             }.clipped()
         }
         .onReceive(NotificationCenter.default.publisher(for: .toggleFinder)) { _ in withAnimation(.easeOut(duration: 0.25)) { showFinder.toggle() } }
+        .overlay { HealthOverlay() }
         .background(Theme.bg)
         .ignoresSafeArea(.container, edges: .top)
         .frame(minWidth: 1100, minHeight: 640)
@@ -306,6 +314,7 @@ struct SidebarView: View {
     }
 
     var body: some View {
+        VStack(spacing: 0) {
         ScrollView {
             VStack(alignment: .leading, spacing: 1) {
                 row(L.t("side.all"), .all, count: "all", icon: "textformat")
@@ -344,6 +353,8 @@ struct SidebarView: View {
                     ForEach(cat.tags) { t in row(t.name, .tag(t.id), count: "tag:" + t.id, icon: "tag") }
                 }
             }.padding(.horizontal, 10).padding(.bottom, 10).padding(.top, 46)
+        }
+        HealthSidebarRow()
         }
         .background(Theme.side)
         .font(.system(size: 13))

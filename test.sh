@@ -5,7 +5,7 @@ cd "$(dirname "$0")"
 OUT="build/Tests.xctest/Contents/MacOS"
 rm -rf build/Tests.xctest; mkdir -p "$OUT"
 PLATFORM="$(xcrun --sdk macosx --show-sdk-platform-path)/Developer"
-swiftc -swift-version 5 -parse-as-library -target arm64-apple-macos15 -module-name MFontsTests -emit-library -Xlinker -bundle \
+swiftc -swift-version 5 -parse-as-library -target "$(uname -m)-apple-macos14" -module-name MFontsTests -emit-library -Xlinker -bundle \
   -F "$PLATFORM/Library/Frameworks" -I "$PLATFORM/usr/lib" -L "$PLATFORM/usr/lib" \
   -Xlinker -rpath -Xlinker "$PLATFORM/Library/Frameworks" -Xlinker -rpath -Xlinker "$PLATFORM/usr/lib" \
   -o "$OUT/Tests" Sources/FontHealth.swift Sources/FontCareCore.swift Sources/DB.swift Tests/*.swift

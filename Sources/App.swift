@@ -133,6 +133,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         Self.applyPresence()
         if background { window?.orderOut(nil); NSApp.setActivationPolicy(.accessory); installStatusItem() }
         Catalog.shared.checkFilesAtLaunch()
+        DemoData.showHealthIfAsked()
         AutoActivator.shared.applyWatch()
         if PluginInstaller.anyInstalled { Bridge.shared.start() }
         timer = Timer.scheduledTimer(withTimeInterval: 600, repeats: true) { _ in Task { @MainActor in Updater.shared.tick(); PortalCatalog.shared.tick() } }
@@ -296,6 +297,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     @objc func toggleFont(_ s: NSMenuItem) {
         guard let id = s.representedObject as? String, let f = Catalog.shared.fonts.first(where: { $0.id == id }) else { return }
+        // La confirmation d'un doublon critique s'affiche dans la fenêtre.
+        if !f.enabled && FontGuard.isProtected(f.url) { showMain() }
         Catalog.shared.setActive([f], on: !f.enabled)
     }
     @objc func deactivateAll() { Catalog.shared.deactivateAll() }

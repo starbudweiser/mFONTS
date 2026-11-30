@@ -20,6 +20,12 @@ final class FontCare: ObservableObject {
     @Published private(set) var report = FontHealth.Report()
     @Published private(set) var current: Stage?
     @Published private(set) var results: [StageResult] = []
+    @Published private(set) var stages: [Stage] = []
+    @Published private(set) var scannedAt: Date?
+    @Published private(set) var repairedAt: Date?
+    /// Désactivations orphelines cochées.
+    @Published var chosenOrphans: Set<String> = []
+    @Published var confirming = false
 
     static var folder: URL { Catalog.dataDir.appendingPathComponent("Santé des polices", isDirectory: true) }
     static var journal: FontJournal { FontJournal(file: folder.appendingPathComponent("journal.log")) }
@@ -29,16 +35,20 @@ final class FontCare: ObservableObject {
     func diagnose() async {
         guard phase != .scanning, phase != .repairing else { return }
         phase = .scanning
-        report = await Self.check()
+        report = await Self.check(active: Catalog.shared.fonts.filter(\.enabled).map(\.path))
+        chosenOrphans = Set(plan.orphans)
+        scannedAt = Date()
         phase = .report
     }
 
-    nonisolated static func check() async -> FontHealth.Report {
+    /// `active` : fichiers activés d'après la base de mFONTS, à contrôler aussi.
+    nonisolated static func check(active: [String]) async -> FontHealth.Report {
         await Task.detached(priority: .userInitiated) {
             let lsof = FontRepairer.launch("/usr/sbin/lsof", FontHealth.lsofArguments).1
             var report = FontHealthChecker(home: FileManager.default.homeDirectoryForCurrentUser).run(lsof: lsof)
             // Après une réparation, seul un processus neuf voit ce que macOS résout vraiment.
             if let fresh = resolveInNewProcess() { report.resolutions = fresh }
+            report.missing = FontHealth.missing(report.missing.map(\.path) + active)
             return report
         }.value
     }
@@ -52,8 +62,9 @@ final class FontCare: ObservableObject {
 
     /// À n'appeler qu'après confirmation. `orphans` : désactivations choisies ; `restartMail` : consentement donné.
     func repair(release: [String], orphans: Set<String>, restartMail: Bool) async {
-        guard phase == .report || phase == .done else { return }
-        phase = .repairing; results = []; current = .unregister
+        guard phase == .report || phase == .done, !DemoData.enabled else { return }
+        phase = .repairing; results = []; current = .unregister; confirming = false
+        stages = Stage.allCases.filter { restartMail || $0 != .mail }
         log("Réparation : \(release.count) fichiers à désactiver, \(orphans.count) désactivations orphelines")
         for p in release { log("à désactiver : \(p)") }
         for p in orphans.sorted() { log("entrée à retirer : \(p)") }
@@ -85,10 +96,37 @@ final class FontCare: ObservableObject {
         } catch { add(StageResult(stage: .catalog, ok: false, count: 0, errors: [error.localizedDescription])) }
 
         current = .verify
-        report = await Self.check()
+        report = await Self.check(active: Catalog.shared.fonts.filter(\.enabled).map(\.path))
+        chosenOrphans = Set(plan.orphans)
         let wrong = report.resolutions.filter { !$0.ok }
         add(StageResult(stage: .verify, ok: wrong.isEmpty, count: report.resolutions.count - wrong.count, errors: wrong.map { "\($0.name) → \($0.path)" }))
-        current = nil; phase = .done
+        current = nil; repairedAt = Date(); scannedAt = Date(); phase = .done
+    }
+
+    /// Retire un doublon de ~/Library/Fonts, à la demande et après confirmation. Rien d'autre n'est accepté.
+    func trash(_ paths: [String]) async {
+        let home = FileManager.default.homeDirectoryForCurrentUser
+        let valid = paths.filter {
+            let url = URL(fileURLWithPath: $0).standardizedFileURL
+            return url.path == $0 && FontHealth.place(of: $0, home: home) == .userFolder
+                && FontHealth.extensions.contains(url.pathExtension.lowercased())
+        }
+        guard !valid.isEmpty, !DemoData.enabled else { return }
+        var failures: [String] = []
+        for p in valid {
+            do { try FontRelease.trash(URL(fileURLWithPath: p)); log("mis à la Corbeille : \(p)") }
+            catch { failures.append(error.localizedDescription); log("Corbeille, échec : \(p) — \(error.localizedDescription)") }
+        }
+        do { try await Catalog.shared.reconcileFiles() } catch { failures.append(error.localizedDescription) }
+        if !failures.isEmpty { Catalog.shared.lastError = failures.joined(separator: "\n") }
+        phase = .report
+        await diagnose()
+    }
+
+    /// Données de démonstration, pour comparer chaque état à la maquette sans toucher au Mac.
+    func showSample(_ report: FontHealth.Report, phase: Phase, stages: [Stage] = [], results: [StageResult] = [], current: Stage? = nil, confirming: Bool = false) {
+        self.report = report; self.phase = phase; self.stages = stages; self.results = results; self.current = current; self.confirming = confirming
+        chosenOrphans = Set(plan.orphans); scannedAt = Date(); repairedAt = Date()
     }
 
     private func add(_ r: StageResult) {

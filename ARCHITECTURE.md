@@ -37,3 +37,16 @@ Swift / SwiftUI + AppKit (comme mBACKUP), SQLite (SQLite3 natif), CoreText. Doss
 - Les chemins des polices pointent vers `/Volumes/OWC 6To/RESSOURCES/…` : gestion du volume absent (polices grisées, pas d'erreur).
 - Licences : champ affiché par police (« usage personnel » repéré depuis le texte de licence).
 - Build de test = premier lancement vierge (bundle et dossier de données distincts).
+
+## Santé des polices
+| Fichier | Rôle |
+|---|---|
+| `FontHealth.swift` | Cœur sans interface : diagnostic en lecture seule, désactivation avant retrait, réparation (CoreText, `DisabledFonts`, `atsutil databases -removeUser`, `killall fontd`) |
+| `FontCareCore.swift` | Barrière avant activation (`FontGuard`), plan de réparation, journal, fichiers absents dans la base |
+| `FontCare.swift` | Enchaînement des étapes, Mail (`NSRunningApplication`, jamais forcé), vérification dans un processus neuf (`--font-resolve`) ; `--font-check` affiche le diagnostic sans interface |
+| `HealthViews.swift` | Écran et dialogues (maquette `maquettes/sante_polices.html`) |
+
+Toute activation passe par `Activation.set`, qui refuse un doublon de police critique sans confirmation. Au lancement, les polices au fichier absent sont désactivées et marquées manquantes (une minute de délai pour un disque non monté).
+
+Démonstration sans toucher au Mac : `MFONTS_DEMO=1 CFFIXED_USER_HOME=<dossier vide> MFONTS_HEALTH=0…5` (`MFONTS_APPEARANCE=light`).
+

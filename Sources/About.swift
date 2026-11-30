@@ -36,6 +36,22 @@ enum About {
         return f
     }
 
+    // Lien « Soutenir » (règle Socle « Fenêtre À propos ») : facultatif et discret, seulement dans cette fenêtre.
+    private final class SupportOpener: NSObject {
+        @objc func go() { NSWorkspace.shared.open(URL(string: "https://github.com/sponsors/starbudweiser")!) }
+    }
+    private static let supportOpener = SupportOpener()
+
+    private static func supportLink() -> NSButton {
+        let title = NSAttributedString(string: "♥ " + L.t("about.support"), attributes: [
+            .font: NSFont.systemFont(ofSize: 12, weight: .medium), .foregroundColor: NSColor.labelColor,
+            .underlineStyle: NSUnderlineStyle.single.rawValue])
+        let b = NSButton(title: "", target: supportOpener, action: #selector(SupportOpener.go))
+        b.isBordered = false
+        b.attributedTitle = title
+        return b
+    }
+
     private static func makeWindow() -> NSWindow {
         let info = Bundle.main.infoDictionary ?? [:]
         let version = info["CFBundleShortVersionString"] as? String ?? "?"
@@ -57,6 +73,7 @@ enum About {
             label(L.t("about.license")),
             label(L.t("about.disclaimer"), secondary: true),
             label(L.t("about.credit"), secondary: true),
+            supportLink(),
         ]
         let stack = NSStackView(views: views)
         stack.orientation = .vertical

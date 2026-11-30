@@ -20,6 +20,7 @@ enum L {
     static let tables: [String: [String: String]] = ["fr": fr, "en": en, "es": es, "it": it]
 
     private static let fr: [String: String] = [
+        "about.support": "Soutenir le projet",
         "health.title": "Santé des polices",
         "health.scan": "Analyser",
         "health.scanning": "Analyse en cours…",
@@ -171,6 +172,7 @@ enum L {
     ]
 
     private static let en: [String: String] = [
+        "about.support": "Support the project",
         "health.title": "Font health",
         "health.scan": "Scan",
         "health.scanning": "Scanning…",
@@ -322,6 +324,7 @@ enum L {
     ]
 
     private static let es: [String: String] = [
+        "about.support": "Apoyar el proyecto",
         "health.title": "Estado de las fuentes",
         "health.scan": "Analizar",
         "health.scanning": "Analizando…",
@@ -473,6 +476,7 @@ enum L {
     ]
 
     private static let it: [String: String] = [
+        "about.support": "Sostieni il progetto",
         "health.title": "Salute dei font",
         "health.scan": "Analizza",
         "health.scanning": "Analisi in corso…",

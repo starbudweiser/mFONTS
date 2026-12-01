@@ -134,8 +134,8 @@ struct HealthSidebarRow: View {
                 }
             }
             .padding(.horizontal, 9).frame(height: 29)
-            .foregroundStyle(on ? Color.white : Color.primary)
-            .background(on ? Theme.acc : Color.clear, in: RoundedRectangle(cornerRadius: Theme.r))
+            .foregroundStyle(on ? Theme.selText : Color.primary)
+            .background(on ? Theme.selFill : Color.clear, in: RoundedRectangle(cornerRadius: Theme.r))
             .contentShape(Rectangle())
             }.buttonStyle(.plain)
             .padding(.top, 8)

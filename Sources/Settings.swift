@@ -79,8 +79,8 @@ struct SettingsView: View {
                         Spacer()
                     }
                     .padding(.horizontal, 10).padding(.vertical, 7)
-                    .foregroundStyle(tab == t ? Color.white : Color.primary)
-                    .background(tab == t ? Theme.acc : Color.clear, in: RoundedRectangle(cornerRadius: Theme.r))
+                    .foregroundStyle(tab == t ? Theme.selText : Color.primary)
+                    .background(tab == t ? Theme.selFill : Color.clear, in: RoundedRectangle(cornerRadius: Theme.r))
                     .contentShape(Rectangle()).onTapGesture { tab = t }
                 }
                 Spacer()

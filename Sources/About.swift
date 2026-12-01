@@ -90,6 +90,7 @@ enum About {
         window.title = L.t("about.menu")
         window.isReleasedWhenClosed = false
         window.backgroundColor = Theme.nsBg
+        window.sable()
         let content = NSView()
         content.addSubview(stack)
         NSLayoutConstraint.activate([

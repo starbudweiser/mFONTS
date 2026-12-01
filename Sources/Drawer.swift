@@ -230,8 +230,8 @@ struct FindDrawer: View {
             if badge > 0 { Text("\(badge)").font(.system(size: 10.5, weight: .bold)).padding(.horizontal, 6).padding(.vertical, 1).background(Theme.acc, in: Capsule()).foregroundStyle(.white) }
         }
         .font(.system(size: 13)).frame(maxWidth: .infinity).padding(.vertical, 6)
-        .foregroundStyle(tab == i ? Color.white : Theme.t2)
-        .background(tab == i ? Theme.acc : Color.clear, in: RoundedRectangle(cornerRadius: 6))
+        .foregroundStyle(tab == i ? Theme.selText : Theme.t2)
+        .background(tab == i ? Theme.selFill : Color.clear, in: RoundedRectangle(cornerRadius: 6))
         .contentShape(Rectangle()).onTapGesture { tab = i }
     }
 
@@ -285,7 +285,7 @@ struct FindDrawer: View {
     func chip(_ t: String, on: Bool = false, menu: Bool = false) -> some View {
         HStack(spacing: 4) { Text(t); if menu { Image(systemName: "chevron.down").font(.system(size: 9, weight: .semibold)) } }
             .font(.system(size: 12)).foregroundStyle(on ? Theme.acc : Theme.t2)
-            .padding(.horizontal, 10).padding(.vertical, 5).background(on ? Theme.acc.opacity(0.18) : Theme.ctl, in: RoundedRectangle(cornerRadius: Theme.r))
+            .padding(.horizontal, 10).padding(.vertical, 5).background(on ? Theme.onFill : Theme.ctl, in: RoundedRectangle(cornerRadius: Theme.r))
     }
     func srcChip(_ s: RemoteSource, _ b: Binding<Bool>) -> some View {
         Button { b.wrappedValue.toggle(); remote.load() } label: { chip((b.wrappedValue ? "✓ " : "") + s.title, on: b.wrappedValue) }.buttonStyle(.plain)

@@ -4,7 +4,14 @@ import AppKit
 import UniformTypeIdentifiers
 
 enum Theme {
-    static let acc = Color(red: 0x2C / 255, green: 0x9E / 255, blue: 0xD6 / 255)
+    static let acc = dyn(0x2c9ed6, 0x0369a1)
+    /// Ligne ou onglet choisi : aplat d'accent en sombre, ligne choisie neutre sur le sable.
+    static let selFill = dyn(0x2c9ed6, 0xdbcdae)
+    static let selText = dyn(0xffffff, 0x2b2619)
+    /// Puce active : voile d'accent en sombre, ligne choisie sur le sable.
+    static let onFill = Color(nsColor: NSColor(name: nil) { a in
+        a.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? NSColor(srgbRed: 0x2C / 255, green: 0x9E / 255, blue: 0xD6 / 255, alpha: 0.18)
+            : NSColor(srgbRed: 0xdb / 255, green: 0xcd / 255, blue: 0xae / 255, alpha: 1) })
     static let r: CGFloat = 8
     private static func dyn(_ dark: UInt32, _ light: UInt32) -> Color {
         Color(nsColor: NSColor(name: nil) { a in
@@ -13,19 +20,21 @@ enum Theme {
         })
     }
     static let nsBg = NSColor(name: nil) { a in
-        a.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? NSColor(srgbRed: 0x13 / 255, green: 0x13 / 255, blue: 0x16 / 255, alpha: 1) : NSColor(srgbRed: 0xf1 / 255, green: 0xf1 / 255, blue: 0xf5 / 255, alpha: 1) }
-    static let bg = dyn(0x131316, 0xf1f1f5)
-    static let side = dyn(0x18181b, 0xe9e9ee)
-    static let line = dyn(0x2f2f35, 0xd7d7de)
-    static let card = dyn(0x1d1d21, 0xffffff)
-    static let ctl = dyn(0x2c2c31, 0xe8e8ef)
-    static let t2 = dyn(0x98989f, 0x6b6b78)
-    static let ok = dyn(0x30d158, 0x2fb36a)
+        a.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? NSColor(srgbRed: 0x13 / 255, green: 0x13 / 255, blue: 0x16 / 255, alpha: 1) : NSColor(srgbRed: 0xec / 255, green: 0xe3 / 255, blue: 0xd0 / 255, alpha: 1) }
+    static let bg = dyn(0x131316, 0xece3d0)
+    static let side = dyn(0x18181b, 0xf7f1e3)
+    /// Barre d'outils, filtres et barre du bas : surface claire du sable ; le sombre garde le fond.
+    static let chrome = dyn(0x131316, 0xf7f1e3)
+    static let line = dyn(0x2f2f35, 0xd6c9ab)
+    static let card = dyn(0x1d1d21, 0xf7f1e3)
+    static let ctl = dyn(0x2c2c31, 0xe1d6bd)
+    static let t2 = dyn(0x98989f, 0x5c533d)
+    static let ok = dyn(0x30d158, 0x276038)
     // Santé des polices : texte et états lisibles dans les deux thèmes.
-    static let text = dyn(0xf5f5f7, 0x1d1d1f)
-    static let good = dyn(0x30d158, 0x1d7f45)
-    static let warn = dyn(0xff9f0a, 0xa85a00)
-    static let bad = dyn(0xff453a, 0xc4261d)
+    static let text = dyn(0xf5f5f7, 0x2b2619)
+    static let good = dyn(0x30d158, 0x276038)
+    static let warn = dyn(0xff9f0a, 0x764b06)
+    static let bad = dyn(0xff453a, 0x9e2c1b)
 }
 
 extension Notification.Name { static let toggleFinder = Notification.Name("mfonts.toggleFinder") }
@@ -58,6 +67,7 @@ struct Toggle18: View {
 
 struct MainView: View {
     @ObservedObject var cat = Catalog.shared
+    @Environment(\.colorScheme) private var scheme
     @AppStorage("viewGrid") var grid = true
     @AppStorage("previewText") var previewText = ""
     @AppStorage("previewMode") var mode = "document"
@@ -87,7 +97,7 @@ struct MainView: View {
         Button(action: action) {
             Image(systemName: name).font(.system(size: 14)).frame(width: 28, height: 28)
                 .foregroundStyle(on ? Theme.acc : Theme.t2)
-                .background(on ? Theme.acc.opacity(0.18) : Color.clear, in: RoundedRectangle(cornerRadius: Theme.r))
+                .background(on ? Theme.onFill : Color.clear, in: RoundedRectangle(cornerRadius: Theme.r))
         }.buttonStyle(.plain).disabled(!enabled).opacity(enabled ? 1 : 0.4).help(help)
     }
 
@@ -104,7 +114,7 @@ struct MainView: View {
                 HStack(spacing: 12) {
                     FontGrid(sample: sample, grid: grid, scale: scale)
                     if showInfo, let name = cat.selectedFamily { InspectorView(family: name, sample: sample).frame(minWidth: 280, idealWidth: 320, maxWidth: 360) }
-                }.padding([.horizontal, .bottom], 14).padding(.top, showFilters ? 0 : 4)
+                }.padding([.horizontal, .bottom], 14).padding(.top, scheme == .light ? 10 : (showFilters ? 0 : 4))
                 Divider().opacity(0.5)
                 HStack {
                     Text(L.t("stat.line", cat.familyCount, cat.fonts.count, cat.activeCount))
@@ -117,6 +127,7 @@ struct MainView: View {
                     }
                     Text(L.t("stat.shown", cat.visible.count))
                 }.font(.system(size: 12)).foregroundStyle(Theme.t2).padding(.horizontal, 14).padding(.vertical, 8)
+                .background(Theme.chrome, ignoresSafeAreaEdges: [])
             }
             }
             if showFinder { FindDrawer(isPresented: $showFinder).transition(.move(edge: .trailing)) }
@@ -155,7 +166,7 @@ struct MainView: View {
                     Text("\(Int(scale))").font(.system(size: 12)).monospacedDigit().frame(width: 28, alignment: .leading)
                 }.foregroundStyle(showSize ? Theme.acc : Theme.t2)
                 .padding(.horizontal, 10).padding(.vertical, 5)
-                .background(showSize ? Theme.acc.opacity(0.18) : Theme.ctl, in: RoundedRectangle(cornerRadius: Theme.r))
+                .background(showSize ? Theme.onFill : Theme.ctl, in: RoundedRectangle(cornerRadius: Theme.r))
             }.buttonStyle(.plain).help(L.t("set.scale", Int(scale)))
             // Le curseur est dans une fenêtre à part : dans la barre d'outils, le système capte tout glissement pour déplacer la fenêtre.
             .popover(isPresented: $showSize, arrowEdge: .bottom) {
@@ -205,6 +216,7 @@ struct MainView: View {
             Button(L.t("tb.import")) { showImport = true }.fixedSize()
             Button(L.t("tb.add")) { addFonts() }.buttonStyle(.borderedProminent).tint(Theme.acc).fixedSize()
         }.padding(.horizontal, 14).frame(height: 52)
+        .background(Theme.chrome)
     }
 
     func addFonts() {
@@ -225,7 +237,7 @@ struct FilterBar: View {
         HStack(spacing: 4) { Text(title); if menu { Image(systemName: "chevron.down").font(.system(size: 9, weight: .semibold)) } else if on { Image(systemName: "xmark").font(.system(size: 9, weight: .bold)) } }
             .font(.system(size: 13)).foregroundStyle(on ? Theme.acc : Theme.t2)
             .padding(.horizontal, 10).padding(.vertical, 5)
-            .background(on ? Theme.acc.opacity(0.18) : Color.clear, in: RoundedRectangle(cornerRadius: Theme.r))
+            .background(on ? Theme.onFill : Color.clear, in: RoundedRectangle(cornerRadius: Theme.r))
             .contentShape(Rectangle())
     }
     func check(_ t: String, _ on: Bool) -> some View { on ? AnyView(Label(t, systemImage: "checkmark")) : AnyView(Text(t)) }
@@ -268,6 +280,7 @@ struct FilterBar: View {
             Spacer()
             Text(L.t("chip.count", cat.visible.count, cat.familyCount)).font(.system(size: 12)).foregroundStyle(Theme.t2)
         }.padding(.horizontal, 14).frame(height: 40)
+        .background(Theme.chrome, ignoresSafeAreaEdges: [])
     }
 }
 
@@ -298,8 +311,8 @@ struct SidebarView: View {
             Text(Catalog.shared.counts[count].map { $0.formatted() } ?? "0").font(.system(size: 11.5)).opacity(0.7).monospacedDigit()
         }
                 .padding(.horizontal, 9).padding(.vertical, 6)
-        .foregroundStyle(on ? Color.white : Color.primary)
-        .background(on ? Theme.acc : Color.clear, in: RoundedRectangle(cornerRadius: Theme.r))
+        .foregroundStyle(on ? Theme.selText : Color.primary)
+        .background(on ? Theme.selFill : Color.clear, in: RoundedRectangle(cornerRadius: Theme.r))
         .contentShape(Rectangle())
         .onTapGesture {
             cat.selection = sel

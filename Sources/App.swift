@@ -129,9 +129,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         let background = CommandLine.arguments.contains("--background")
         buildMainMenu()
-        makeWindow()
+        // En service (--background), la fenêtre et ses vues SwiftUI ne sont construites qu'à la première ouverture.
+        if !background { makeWindow() }
         Self.applyPresence()
-        if background { window?.orderOut(nil); NSApp.setActivationPolicy(.accessory); installStatusItem() }
+        if background { NSApp.setActivationPolicy(.accessory); installStatusItem() }
         Catalog.shared.checkFilesAtLaunch()
         DemoData.showHealthIfAsked()
         AutoActivator.shared.applyWatch()
@@ -191,11 +192,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         window = w
     }
 
-    @objc func showMain() { Self.applyPresence(); window?.present() }
+    @objc func showMain() {
+        Self.applyPresence()
+        if window == nil { makeWindow(); window?.centerOnScreen() }
+        window?.present()
+    }
 
     /// Iconifier : la fenêtre disparaît, mFONTS continue dans la barre de menus (activation automatique et extensions Adobe comprises).
     @objc func hideToMenuBar() {
+        saveWindowSize()
         window?.orderOut(nil)
+        // La fenêtre et ses vues sont libérées : elles seront reconstruites à la prochaine ouverture.
+        window?.contentViewController = nil
+        window = nil
         NSApp.setActivationPolicy(.accessory)
         installStatusItem()
     }

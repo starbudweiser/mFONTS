@@ -63,13 +63,38 @@ final class AutoActivator {
 
     // MARK: surveillance
 
+    private var activationObserver: NSObjectProtocol?
+
+    /// Surveillance seulement quand elle sert : un relevé toutes les 2 s tant qu'une appli surveillée est au premier plan
+    /// (c'est là qu'on ouvre ses documents), un relevé quand on la quitte pour une autre, rien le reste du temps.
     func applyWatch() {
         timer?.invalidate(); timer = nil
+        if let o = activationObserver { NSWorkspace.shared.notificationCenter.removeObserver(o); activationObserver = nil }
         guard Self.watchEnabled else { return }
         if !AXIsProcessTrusted() {
             _ = AXIsProcessTrustedWithOptions([kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary)
         }
-        timer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { _ in Task { @MainActor in AutoActivator.shared.scan() } }
+        activationObserver = NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main) { _ in
+            MainActor.assumeIsolated { AutoActivator.shared.frontChanged() }
+        }
+        frontChanged()
+    }
+
+    private func isWatched(_ app: NSRunningApplication?) -> Bool {
+        guard let id = app?.bundleIdentifier?.lowercased() else { return false }
+        let enabledKeys = Set(UserDefaults.standard.stringArray(forKey: "autoApps") ?? [])
+        return Self.watched.contains { id.contains($0.key) && enabledKeys.contains($0.key) }
+    }
+
+    private func frontChanged() {
+        scan() // documents ouverts juste avant le changement d'appli
+        let watchedInFront = isWatched(NSWorkspace.shared.frontmostApplication)
+        if watchedInFront && timer == nil {
+            timer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { _ in Task { @MainActor in AutoActivator.shared.scan() } }
+            timer?.tolerance = 0.5
+        } else if !watchedInFront {
+            timer?.invalidate(); timer = nil
+        }
     }
 
     private func scan() {

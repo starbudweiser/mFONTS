@@ -130,10 +130,14 @@ final class Catalog: ObservableObject {
 
     func reload() {
         var f: [FontRec] = []
+        // Bibliothèque, famille, style, type, créateur, classe et langues se répètent d'une police à l'autre :
+        // un seul exemplaire de chaque texte en mémoire pour tout le catalogue.
+        var shared: [String: String] = [:]
+        func one(_ s: String) -> String { if let k = shared[s] { return k }; shared[s] = s; return s }
         try? db.query("SELECT id,lib,family,style,full,ps,path,type,designer,weight,italic,enabled,starred,lastUsed,COALESCE(cls,''),COALESCE(langs,''),COALESCE(missing,0) FROM font") { r in
-            f.append(FontRec(id: r.text(0), lib: r.text(1), family: r.text(2), style: r.text(3), full: r.text(4), ps: r.text(5), path: r.text(6),
-                             type: r.text(7), designer: r.text(8), weight: r.int(9), italic: r.int(10) != 0, enabled: r.int(11) != 0,
-                             starred: r.int(12) != 0, lastUsed: r.double(13), cls: r.text(14), langs: r.text(15), missing: r.int(16) != 0))
+            f.append(FontRec(id: r.text(0), lib: one(r.text(1)), family: one(r.text(2)), style: one(r.text(3)), full: r.text(4), ps: r.text(5), path: r.text(6),
+                             type: one(r.text(7)), designer: one(r.text(8)), weight: r.int(9), italic: r.int(10) != 0, enabled: r.int(11) != 0,
+                             starred: r.int(12) != 0, lastUsed: r.double(13), cls: one(r.text(14)), langs: one(r.text(15)), missing: r.int(16) != 0))
         }
         fonts = f
         var l: [LibRec] = []; try? db.query("SELECT id,name,color FROM library ORDER BY name COLLATE NOCASE") { l.append(LibRec(id: $0.text(0), name: $0.text(1), color: $0.text(2))) }

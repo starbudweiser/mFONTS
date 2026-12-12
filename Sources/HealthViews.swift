@@ -124,9 +124,10 @@ struct HealthSidebarRow: View {
             Rectangle().fill(Theme.line).frame(height: 1)
             Button { cat.selection = .health } label: {
             HStack(spacing: 8) {
+                Spacer(minLength: 0)
                 Image(systemName: "cross.case").frame(width: 16)
                 Text(L.t("health.title")).lineLimit(1)
-                Spacer()
+                Spacer(minLength: 0)
                 if problems > 0 {
                     Text(problems.formatted()).font(.system(size: 11.5, weight: .semibold)).monospacedDigit()
                         .foregroundStyle(on ? Color.white : Theme.warn).padding(.horizontal, 7).frame(height: 18)
@@ -154,6 +155,9 @@ struct HealthView: View {
                 Text(L.t("health.title")).font(.system(size: 16, weight: .bold)).lineLimit(1)
                 Spacer()
                 Text(subtitle).font(.system(size: 12)).foregroundStyle(Theme.t2).lineLimit(1)
+                Button { NotificationCenter.default.post(name: .toggleFinder, object: nil) } label: {
+                    Image(systemName: "globe").font(.system(size: 14)).frame(width: 28, height: 28).foregroundStyle(Theme.t2)
+                }.buttonStyle(.plain).help(L.t("tb.find"))
                 Button(L.t("health.scan")) { Task { await care.diagnose() } }.buttonStyle(HealthButton())
                     .disabled(care.phase == .scanning || care.phase == .repairing)
             }.padding(.horizontal, 14).frame(height: 52)

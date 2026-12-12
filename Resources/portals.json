@@ -1,6 +1,6 @@
 {
-  "version": 2,
-  "updated": "2026-11-21",
+  "version": 3,
+  "updated": "2026-12-12",
   "portals": [
     { "id": "google-fonts", "name": "Google Fonts", "url": "https://fonts.google.com", "kind": "api", "license": "ofl" },
     { "id": "fontsource", "name": "Fontsource", "url": "https://fontsource.org", "kind": "api", "license": "ofl" },
@@ -17,6 +17,7 @@
     { "id": "fontesk", "name": "Fontesk", "url": "https://fontesk.com", "kind": "web", "license": "mixed" },
     { "id": "dafont", "name": "DaFont", "url": "https://www.dafont.com", "kind": "web", "license": "personal" },
     { "id": "1001fonts", "name": "1001 Fonts", "url": "https://www.1001fonts.com", "kind": "web", "license": "mixed" },
-    { "id": "fontspace", "name": "FontSpace", "url": "https://www.fontspace.com", "kind": "web", "license": "mixed" }
+    { "id": "fontspace", "name": "FontSpace", "url": "https://www.fontspace.com", "kind": "web", "license": "mixed" },
+    { "id": "wfonts", "name": "WFonts", "url": "https://www.wfonts.com", "kind": "web", "license": "mixed" }
   ]
 }

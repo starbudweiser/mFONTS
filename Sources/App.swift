@@ -148,7 +148,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if PluginInstaller.anyInstalled { Bridge.shared.start() }
         timer = Timer.scheduledTimer(withTimeInterval: 600, repeats: true) { _ in Task { @MainActor in Updater.shared.tick(); PortalCatalog.shared.tick() } }
         Task { @MainActor in Updater.shared.tick(); PortalCatalog.shared.tick() }
-        window?.centerOnScreen()
         if !background { window?.present() }
     }
 
@@ -171,6 +170,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     // MARK: fenêtres
 
+    static let frameName = "mFONTS.main"
+
     func makeWindow() {
         let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1180, height: 767), styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
         w.titlebarAppearsTransparent = true
@@ -188,22 +189,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                                          label.leadingAnchor.constraint(equalTo: zoom.trailingAnchor, constant: 14)])
         }
         w.isReleasedWhenClosed = false
-        w.contentViewController = NSHostingController(rootView: MainView())
+        let host = NSHostingController(rootView: MainView())
+        host.sizingOptions = [.minSize]   // SwiftUI ne redimensionne pas la fenêtre : la taille retenue reste celle de l'utilisateur
+        w.contentViewController = host
         w.minSize = NSSize(width: 1100, height: 640)
-        // Taille retenue d'un lancement à l'autre (limitée à l'écran) ; la position, elle, est toujours recentrée.
-        let d = UserDefaults.standard
-        let sw = CGFloat(d.double(forKey: "winW")), sh = CGFloat(d.double(forKey: "winH"))
-        w.setContentSize(NSSize(width: sw >= 1100 ? sw : 1180, height: sh >= 640 ? sh : 767))
-        NotificationCenter.default.addObserver(forName: NSWindow.didEndLiveResizeNotification, object: w, queue: .main) { n in
-            if let win = n.object as? NSWindow { let sz = win.contentLayoutRect.size; UserDefaults.standard.set(Double(sz.width), forKey: "winW"); UserDefaults.standard.set(Double(sz.height), forKey: "winH") }
+        // Taille et position retenues par macOS à chaque changement (souris, bouton vert, plein écran quitté).
+        let restored = w.setFrameUsingName(Self.frameName)
+            && NSScreen.screens.contains { $0.visibleFrame.intersection(w.frame).width >= 200 }
+        if !restored {
+            let d = UserDefaults.standard   // ancienne mémoire (taille seule), reprise une fois
+            let sw = CGFloat(d.double(forKey: "winW")), sh = CGFloat(d.double(forKey: "winH"))
+            w.setContentSize(NSSize(width: sw >= 1100 ? sw : 1180, height: sh >= 640 ? sh : 767))
+            w.centerOnScreen()
         }
-        w.centerOnScreen()
+        w.setFrameAutosaveName(Self.frameName)
         window = w
     }
 
     @objc func showMain() {
         Self.applyPresence()
-        if window == nil { makeWindow(); window?.centerOnScreen() }
+        if window == nil { makeWindow() }
         window?.present()
     }
 

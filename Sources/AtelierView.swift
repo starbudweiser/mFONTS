@@ -259,10 +259,11 @@ private struct ABtn: ButtonStyle {
     @Environment(\.isEnabled) private var enabled
     func makeBody(configuration c: Configuration) -> some View {
         c.label.font(.system(size: 13, weight: .semibold)).lineLimit(1).fixedSize()
-            .foregroundStyle(kind == 1 ? Color.white : kind == 2 ? A.actionText : Theme.text)
+            .foregroundStyle(!enabled ? Theme.t2 : kind == 1 ? Color.white : kind == 2 ? A.actionText : Theme.text)
             .padding(.horizontal, 14).frame(height: 28)
-            .background(kind == 1 ? Theme.acc : kind == 2 ? A.action : Theme.ctl, in: RoundedRectangle(cornerRadius: Theme.r))
-            .opacity(enabled ? (c.isPressed ? 0.75 : 1) : 0.4)
+            // Désactivé : surface neutre plutôt qu'une couleur éteinte (l'ambre atténué vire au brun sur le fond sombre).
+            .background(!enabled || kind == 0 ? Theme.ctl : kind == 1 ? Theme.acc : A.action, in: RoundedRectangle(cornerRadius: Theme.r))
+            .opacity(!enabled ? 0.7 : c.isPressed ? 0.75 : 1)
     }
 }
 
@@ -340,36 +341,81 @@ struct AtelierView: View {
 
     var importStep: some View {
         ScrollView {
-            HStack(alignment: .top, spacing: 12) {
-                card {
-                    Text(L.t("ate.sheet.title")).font(.system(size: 14, weight: .bold))
-                    Text(L.t("ate.sheet.text")).foregroundStyle(Theme.t2).fixedSize(horizontal: false, vertical: true)
-                    HStack {
-                        Text(L.t("ate.sheet.lang")).foregroundStyle(Theme.t2)
-                        Picker("", selection: $a.lang) { Text("Français").tag("fr"); Text("English").tag("en"); Text("Español").tag("es"); Text("Italiano").tag("it") }
-                            .labelsHidden().fixedSize()
-                        Spacer()
-                        Button(L.t("ate.sheet.save")) { a.savePDF() }.buttonStyle(ABtn(kind: 1))
+            VStack(spacing: 12) {
+                // Deux façons d'écrire, côte à côte et de même hauteur.
+                HStack(alignment: .top, spacing: 12) {
+                    card(fill: true) {
+                        title("doc.text", L.t("ate.sheet.title"))
+                        Text(L.t("ate.sheet.text")).foregroundStyle(Theme.t2).fixedSize(horizontal: false, vertical: true)
+                        Spacer(minLength: 0)
+                        HStack {
+                            Text(L.t("ate.sheet.lang")).foregroundStyle(Theme.t2)
+                            Picker("", selection: $a.lang) { Text("Français").tag("fr"); Text("English").tag("en"); Text("Español").tag("es"); Text("Italiano").tag("it") }
+                                .labelsHidden().fixedSize()
+                            Spacer()
+                            Button(L.t("ate.sheet.save")) { a.savePDF() }.buttonStyle(ABtn(kind: 1))
+                        }
                     }
-                }
+                    card(fill: true) {
+                        title("applepencil.and.scribble", L.t("ate.tablet.title"))
+                        Text(L.t("ate.tablet.text")).foregroundStyle(Theme.t2).fixedSize(horizontal: false, vertical: true)
+                        Spacer(minLength: 0)
+                        PlumeLinkCard().padding(10).background(Theme.bg, in: RoundedRectangle(cornerRadius: Theme.r))
+                    }
+                }.fixedSize(horizontal: false, vertical: true)
+                // Ce qui est arrivé : une place par page, et la zone de dépôt.
                 card {
-                    Text(L.t("ate.drop.title")).font(.system(size: 14, weight: .bold))
-                    VStack(spacing: 8) {
-                        Image(systemName: "tray.and.arrow.down").font(.system(size: 26)).foregroundStyle(Theme.t2)
-                        Text(L.t("ate.drop.text")).multilineTextAlignment(.center).foregroundStyle(Theme.t2).fixedSize(horizontal: false, vertical: true)
+                    HStack {
+                        title("tray.and.arrow.down", L.t("ate.drop.title"))
+                        Spacer()
                         Button(L.t("ate.drop.choose")) { a.chooseFiles() }.buttonStyle(ABtn()).disabled(a.busy)
-                    }.frame(maxWidth: .infinity).padding(.vertical, 22)
+                    }
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 210), spacing: 8)], spacing: 8) {
+                        ForEach([0, 1, 2, PlumeImport.face], id: \.self) { f in slot(f) }
+                    }
+                    ForEach(a.sources.filter { s in s.face.map { ![0, 1, 2, PlumeImport.face].contains($0) } ?? true }) { s in sourceRow(s) }
+                    HStack(spacing: 8) {
+                        Image(systemName: "arrow.down.doc").foregroundStyle(dropping ? Theme.acc : Theme.t2)
+                        Text(L.t("ate.drop.text")).foregroundStyle(Theme.t2).fixedSize(horizontal: false, vertical: true)
+                        Spacer(minLength: 0)
+                    }.font(.system(size: 12)).padding(.horizontal, 12).padding(.vertical, 10)
                     .background(dropping ? Theme.onFill : Theme.bg, in: RoundedRectangle(cornerRadius: Theme.r))
-                    .dropDestination(for: URL.self) { urls, _ in a.importFiles(urls); return true } isTargeted: { dropping = $0 }
-                    ForEach(a.sources) { s in sourceRow(s) }
                 }
+                .dropDestination(for: URL.self) { urls, _ in a.importFiles(urls); return true } isTargeted: { dropping = $0 }
             }.padding(14)
-            card {
-                Text(L.t("ate.tablet.title")).font(.system(size: 14, weight: .bold))
-                Text(L.t("ate.tablet.text")).foregroundStyle(Theme.t2).fixedSize(horizontal: false, vertical: true)
-                PlumeLinkCard().padding(10).background(Theme.bg, in: RoundedRectangle(cornerRadius: Theme.r))
-            }.padding(.horizontal, 14)
         }
+    }
+
+    func title(_ icon: String, _ t: String) -> some View {
+        Label { Text(t).font(.system(size: 14, weight: .bold)) } icon: { Image(systemName: icon).foregroundStyle(Theme.t2) }
+    }
+
+    /// Une page attendue : reçue (avec ce qui a été lu) ou en attente.
+    func slot(_ f: Int) -> some View {
+        let s = a.sources.last { $0.face == f }
+        let blank = s.map { $0.error == nil && $0.read == 0 } ?? false   // feuille de texte sans phrase comprise
+        let bad = s?.error != nil || blank
+        return HStack(alignment: .top, spacing: 10) {
+            Image(systemName: s == nil ? "circle.dashed" : bad ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
+                .font(.system(size: 15)).foregroundStyle(s == nil ? Theme.t2 : bad ? Theme.warn : Theme.ok).frame(width: 18)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(L.t("ate.face\(f)")).font(.system(size: 12.5, weight: .semibold)).lineLimit(1)
+                Text(L.t("ate.slot\(f)")).font(.system(size: 11.5)).foregroundStyle(Theme.t2).lineLimit(2).fixedSize(horizontal: false, vertical: true)
+                Group {
+                    if let s {
+                        Text(s.error ?? (f == 2 ? textSummary : blank ? L.t("ate.blank") : L.t(f == PlumeImport.face ? "ate.read.plume" : "ate.read", s.read, s.total)))
+                            .foregroundStyle(bad ? Theme.warn : Theme.text)
+                    } else {
+                        Text(L.t("ate.slot.wait")).foregroundStyle(Theme.t2)
+                    }
+                }.font(.system(size: 11.5)).lineLimit(2).fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 0)
+            if let s {
+                Button { a.removeSource(s) } label: { Image(systemName: "xmark").foregroundStyle(Theme.t2) }.buttonStyle(.plain).help(L.t("ate.remove"))
+            }
+        }.padding(10).frame(maxWidth: .infinity, minHeight: 74, maxHeight: .infinity, alignment: .topLeading)
+        .background(Theme.bg, in: RoundedRectangle(cornerRadius: Theme.r))
     }
 
     func sourceRow(_ s: Atelier.Source) -> some View {
@@ -521,9 +567,9 @@ struct AtelierView: View {
 
     // MARK: petites pièces
 
-    func card<C: View>(@ViewBuilder _ c: () -> C) -> some View {
+    func card<C: View>(fill: Bool = false, @ViewBuilder _ c: () -> C) -> some View {
         VStack(alignment: .leading, spacing: 10, content: c).font(.system(size: 13)).padding(14)
-            .frame(maxWidth: .infinity, alignment: .leading).background(Theme.card, in: RoundedRectangle(cornerRadius: 10))
+            .frame(maxWidth: .infinity, maxHeight: fill ? .infinity : nil, alignment: .topLeading).background(Theme.card, in: RoundedRectangle(cornerRadius: 10))
     }
     func chip(_ t: String, on: Bool, _ act: @escaping () -> Void) -> some View {
         Text(t).font(.system(size: 12, weight: on ? .semibold : .regular)).foregroundStyle(on ? Theme.text : Theme.t2)

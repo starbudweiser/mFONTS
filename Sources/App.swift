@@ -30,6 +30,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if let i = CommandLine.arguments.firstIndex(of: "--selftest-typo-import") {
             TypoSelfTest.measureImport(CommandLine.arguments[(i + 1)...].map { URL(fileURLWithPath: $0) }); NSApp.terminate(nil); return
         }
+        if let i = CommandLine.arguments.firstIndex(of: "--selftest-dialogs"), i + 2 < CommandLine.arguments.count {
+            TypoSelfTest.dialogs(dark: CommandLine.arguments[i + 1] == "dark", dir: URL(fileURLWithPath: CommandLine.arguments[i + 2])); NSApp.terminate(nil); return
+        }
         if let i = CommandLine.arguments.firstIndex(of: "--selftest-atelier"), i + 1 < CommandLine.arguments.count {
             TypoSelfTest.runUI(dir: URL(fileURLWithPath: CommandLine.arguments[i + 1])); NSApp.terminate(nil); return
         }

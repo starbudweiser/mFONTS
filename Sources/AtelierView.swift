@@ -229,12 +229,21 @@ final class Atelier: ObservableObject {
         if !urls.isEmpty { NSWorkspace.shared.activateFileViewerSelecting(urls) }
     }
 
-    func savePDF() {
-        let p = NSSavePanel()
-        p.allowedContentTypes = [.pdf]; p.nameFieldStringValue = TypoText.table(lang)["title"]! + ".pdf"
-        guard p.runModal() == .OK, let u = p.url else { return }
-        message = TemplatePDF.write(to: u, lang: lang) ? L.t("ate.saved") : L.t("ate.fail")
-        if message == L.t("ate.saved") { NSWorkspace.shared.activateFileViewerSelecting([u]) }
+    /// Dossier proposé pour la feuille : le dernier utilisé s'il existe encore, sinon le Bureau.
+    static var pdfFolder: URL {
+        get {
+            var dir: ObjCBool = false
+            if let p = UserDefaults.standard.string(forKey: "atelier.pdfFolder"), FileManager.default.fileExists(atPath: p, isDirectory: &dir), dir.boolValue { return URL(fileURLWithPath: p) }
+            return FileManager.default.urls(for: .desktopDirectory, in: .userDomainMask)[0]
+        }
+        set { UserDefaults.standard.set(newValue.path, forKey: "atelier.pdfFolder") }
+    }
+
+    func savePDF(to u: URL) {
+        Self.pdfFolder = u.deletingLastPathComponent()
+        let ok = TemplatePDF.write(to: u, lang: lang)
+        message = ok ? L.t("ate.saved") : L.t("ate.fail")
+        if ok { NSWorkspace.shared.activateFileViewerSelecting([u]) }
     }
 
     func chooseFiles() {
@@ -254,7 +263,7 @@ private enum A {
             : NSColor(srgbRed: 0x1d / 255, green: 0x2b / 255, blue: 0x4f / 255, alpha: 1) })
 }
 
-private struct ABtn: ButtonStyle {
+struct ABtn: ButtonStyle {
     var kind = 0   // 0 neutre, 1 bleu, 2 ambre
     @Environment(\.isEnabled) private var enabled
     func makeBody(configuration c: Configuration) -> some View {
@@ -299,6 +308,7 @@ struct AtelierView: View {
     @State private var outline = false
     @State private var sample = L.t("ate.preview")
     @State private var dropping = false
+    @State private var savingPDF = false
 
     var body: some View {
         VStack(spacing: 0) {
@@ -331,6 +341,7 @@ struct AtelierView: View {
             bottomBar
         }
         .background(Theme.bg)
+        .sheet(isPresented: $savingPDF) { SavePDFSheet(shown: $savingPDF).presentationBackground(Theme.bg) }
         .onAppear {
             // La liaison ne démarre qu'à l'ouverture de l'Atelier : pas de demande d'autorisation réseau ou Bluetooth sans raison.
             if !CommandLine.arguments.contains(where: { $0.hasPrefix("--selftest") }) { PlumeLink.shared.start() }
@@ -353,7 +364,7 @@ struct AtelierView: View {
                             Picker("", selection: $a.lang) { Text("Français").tag("fr"); Text("English").tag("en"); Text("Español").tag("es"); Text("Italiano").tag("it") }
                                 .labelsHidden().fixedSize()
                             Spacer()
-                            Button(L.t("ate.sheet.save")) { a.savePDF() }.buttonStyle(ABtn(kind: 1))
+                            Button(L.t("ate.sheet.save")) { savingPDF = true }.buttonStyle(ABtn(kind: 1))
                         }
                     }
                     card(fill: true) {
@@ -580,5 +591,73 @@ struct AtelierView: View {
         Text(t).font(.system(size: 12, weight: on ? .semibold : .regular)).foregroundStyle(on ? Theme.selText : Theme.t2)
             .frame(maxWidth: .infinity).padding(.vertical, 5).background(on ? Theme.selFill : Color.clear, in: RoundedRectangle(cornerRadius: 6))
             .contentShape(Rectangle()).onTapGesture(perform: act)
+    }
+}
+
+
+/// Enregistrement de la feuille, aux couleurs de l'appli (la boîte macOS est dessinée par le système, hors de portée du thème).
+struct SavePDFSheet: View {
+    @ObservedObject var a = Atelier.shared
+    @Binding var shown: Bool
+    @State private var name = TypoText.table(Atelier.shared.lang)["title"] ?? "mFONTS"
+    @State private var folder = Atelier.pdfFolder
+
+    /// Nom sans « / » ni « : », sans l'extension tapée en double.
+    private var clean: String {
+        var n = name.trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(of: "/", with: "-").replacingOccurrences(of: ":", with: "-")
+        if n.lowercased().hasSuffix(".pdf") { n = String(n.dropLast(4)).trimmingCharacters(in: .whitespaces) }
+        while n.hasPrefix(".") { n.removeFirst() }
+        return String(n.prefix(120))
+    }
+    private var file: URL { folder.appendingPathComponent(clean + ".pdf") }
+    private var places: [URL] {
+        let fm = FileManager.default
+        return [FileManager.SearchPathDirectory.desktopDirectory, .documentDirectory, .downloadsDirectory].compactMap { fm.urls(for: $0, in: .userDomainMask).first }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            Text(L.t("ate.pdf.title")).font(.system(size: 15, weight: .bold))
+            Grid(alignment: .leading, horizontalSpacing: 12, verticalSpacing: 12) {
+                GridRow {
+                    Text(L.t("ate.pdf.name")).foregroundStyle(Theme.t2).gridColumnAlignment(.trailing)
+                    TextField("", text: $name).textFieldStyle(.roundedBorder).onSubmit(save)
+                }
+                GridRow {
+                    Text(L.t("ate.pdf.where")).foregroundStyle(Theme.t2)
+                    Menu {
+                        ForEach(places, id: \.self) { u in Button(FileManager.default.displayName(atPath: u.path)) { folder = u } }
+                        Divider()
+                        Button(L.t("ate.pdf.other")) { other() }
+                    } label: {
+                        Label(FileManager.default.displayName(atPath: folder.path), systemImage: "folder")
+                    }.menuStyle(.borderlessButton).fixedSize()
+                    .padding(.horizontal, 10).frame(height: 26).background(Theme.ctl, in: RoundedRectangle(cornerRadius: Theme.r))
+                    .help(folder.path)
+                }
+            }
+            Text(L.t("ate.pdf.exists")).font(.system(size: 12)).foregroundStyle(Theme.warn)
+                .opacity(FileManager.default.fileExists(atPath: file.path) ? 1 : 0)
+            HStack(spacing: 8) {
+                Spacer()
+                Button(L.t("btn.cancel")) { shown = false }.buttonStyle(ABtn()).keyboardShortcut(.cancelAction)
+                Button(L.t("ate.pdf.save"), action: save).buttonStyle(ABtn(kind: 1)).keyboardShortcut(.defaultAction).disabled(clean.isEmpty)
+            }
+        }
+        .font(.system(size: 13)).padding(20).frame(width: 460).background(Theme.bg)
+    }
+
+    private func save() {
+        guard !clean.isEmpty else { return }
+        let u = file
+        shown = false
+        a.savePDF(to: u)
+    }
+
+    /// Autre dossier : la boîte macOS, qui sait parcourir le disque.
+    private func other() {
+        let p = NSOpenPanel(); p.canChooseFiles = false; p.canChooseDirectories = true; p.canCreateDirectories = true
+        p.directoryURL = folder; p.prompt = L.t("ate.pdf.choose")
+        if p.runModal() == .OK, let u = p.url { folder = u }
     }
 }

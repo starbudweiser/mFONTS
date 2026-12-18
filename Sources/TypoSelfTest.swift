@@ -498,3 +498,20 @@ extension TypoSelfTest {
         print(String(format: "import : %.2f s · mémoire avant %.0f Mo, pic %.0f Mo, après %.0f Mo · %d glyphes", Date().timeIntervalSince(t), before, peak, after, a.glyphs.count))
     }
 }
+
+extension TypoSelfTest {
+    /// Boîte d'enregistrement de la feuille, rendue hors écran en clair ou en sombre.
+    @MainActor
+    static func dialogs(dark: Bool, dir: URL) {
+        NSApp.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let win = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 460, height: 230), styleMask: [.borderless], backing: .buffered, defer: false)
+        win.appearance = NSApp.appearance
+        let host = NSHostingView(rootView: SavePDFSheet(shown: .constant(true)).environment(\.colorScheme, dark ? .dark : .light))
+        win.contentView = host; host.setFrameSize(host.fittingSize); host.layoutSubtreeIfNeeded(); RunLoop.main.run(until: Date().addingTimeInterval(0.4))
+        if let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) {
+            host.cacheDisplay(in: host.bounds, to: rep)
+            try? rep.representation(using: .png, properties: [:])?.write(to: dir.appendingPathComponent("pdf_\(dark ? "sombre" : "clair").png"))
+        }
+    }
+}

@@ -106,7 +106,7 @@ struct MainView: View {
             SidebarView().frame(width: 230)
             Rectangle().fill(Theme.line).frame(width: 1)
             ZStack(alignment: .trailing) {
-            if cat.selection == .health { HealthView() } else {
+            if cat.selection == .health { HealthView() } else if cat.selection == .atelier { AtelierView() } else {
             VStack(spacing: 0) {
                 toolbar
                 if showFilters { FilterBar() }
@@ -308,7 +308,7 @@ struct SidebarView: View {
             if let icon { Image(systemName: icon).frame(width: 16) }
             Text(title).lineLimit(1)
             Spacer()
-            Text(Catalog.shared.counts[count].map { $0.formatted() } ?? "0").font(.system(size: 11.5)).opacity(0.7).monospacedDigit()
+            if !count.isEmpty { Text(Catalog.shared.counts[count].map { $0.formatted() } ?? "0").font(.system(size: 11.5)).opacity(0.7).monospacedDigit() }
         }
                 .padding(.horizontal, 9).padding(.vertical, 6)
         .foregroundStyle(on ? Theme.selText : Color.primary)
@@ -348,6 +348,8 @@ struct SidebarView: View {
                 row(L.t("side.active"), .active, count: "act", icon: "checkmark.circle")
                 row(L.t("side.auto"), .auto, count: "aut", icon: "sparkles")
                 row(L.t("side.inactive"), .inactive, count: "ina", icon: "circle")
+                head(L.t("side.workshop"))
+                row(L.t("side.create"), .atelier, count: "", icon: "pencil.and.scribble")
                 head(L.t("side.collections")) { if let n = Prompt.text(L.t("coll.new"), L.t("coll.name")) { cat.createCollection(n) } }
                 ForEach(cat.collections) { c in
                     row(c.name, .collection(c.id), count: "col:" + c.id, icon: "folder")

@@ -1,2 +1,4 @@
 NSRemovableVolumesUsageDescription = "mFONTS lit les polices stockées sur vos disques externes.";
 NSNetworkVolumesUsageDescription = "mFONTS lit les polices stockées sur vos partages réseau.";
+NSBluetoothAlwaysUsageDescription = "mFONTS reçoit l'écriture que vous tracez dans l'appli mPLUME sur votre tablette.";
+NSLocalNetworkUsageDescription = "mFONTS reçoit par votre réseau local l'écriture que vous tracez dans l'appli mPLUME sur votre tablette.";

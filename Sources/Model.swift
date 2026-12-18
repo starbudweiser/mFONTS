@@ -44,7 +44,7 @@ struct Family: Identifiable {
 }
 
 enum Sidebar: Hashable {
-    case all, favorites, active, inactive, duplicates, recent, auto, health
+    case all, favorites, active, inactive, duplicates, recent, auto, health, atelier
     case library(String), collection(String), tag(String)
 }
 
@@ -163,7 +163,7 @@ final class Catalog: ObservableObject {
         case .duplicates: return dupPS.contains(f.ps)
         case .recent: return f.lastUsed > 0
         case .auto: return autoFonts[f.id] != nil
-        case .health: return false
+        case .health, .atelier: return false
         case .library(let id): return f.lib == id
         case .collection(let id): return collFonts[id]?.contains(f.id) ?? false
         case .tag(let id): return tagFonts[id]?.contains(f.id) ?? false

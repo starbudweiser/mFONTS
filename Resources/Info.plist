@@ -24,15 +24,23 @@
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
-	<string>1.10.4</string>
+	<string>1.11.0</string>
 	<key>CFBundleVersion</key>
-	<string>20</string>
+	<string>21</string>
 	<key>LSApplicationCategoryType</key>
 	<string>public.app-category.graphics-design</string>
 	<key>LSMinimumSystemVersion</key>
 	<string>14.0</string>
+	<key>NSBluetoothAlwaysUsageDescription</key>
+	<string>mFONTS receives the handwriting you draw in the mPLUME app on your tablet.</string>
+	<key>NSBonjourServices</key>
+	<array>
+		<string>_mplume._tcp</string>
+	</array>
 	<key>NSHighResolutionCapable</key>
 	<true/>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>mFONTS receives the handwriting you draw in the mPLUME app on your tablet, over your local network.</string>
 	<key>NSNetworkVolumesUsageDescription</key>
 	<string>mFONTS lit les polices stockées sur vos partages réseau.</string>
 	<key>NSPrincipalClass</key>

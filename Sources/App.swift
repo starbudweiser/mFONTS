@@ -27,6 +27,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     func applicationDidFinishLaunching(_ n: Notification) {
         Self.shared = self
         if CommandLine.arguments.contains("--selftest-import") { selfTest(); return }
+        if let i = CommandLine.arguments.firstIndex(of: "--selftest-typo-import") {
+            TypoSelfTest.measureImport(CommandLine.arguments[(i + 1)...].map { URL(fileURLWithPath: $0) }); NSApp.terminate(nil); return
+        }
+        if let i = CommandLine.arguments.firstIndex(of: "--selftest-atelier"), i + 1 < CommandLine.arguments.count {
+            TypoSelfTest.runUI(dir: URL(fileURLWithPath: CommandLine.arguments[i + 1])); NSApp.terminate(nil); return
+        }
+        if let i = CommandLine.arguments.firstIndex(of: "--selftest-typo"), i + 1 < CommandLine.arguments.count {
+            TypoSelfTest.run(dir: URL(fileURLWithPath: CommandLine.arguments[i + 1])); NSApp.terminate(nil); return
+        }
         DemoData.loadIfNeeded()
         if let i = CommandLine.arguments.firstIndex(of: "--selftest-settings"), i + 1 < CommandLine.arguments.count {
             let dir = CommandLine.arguments[i + 1]

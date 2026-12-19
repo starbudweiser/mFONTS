@@ -21,7 +21,10 @@ final class Downloads: ObservableObject {
 
     static var libraryRec: LibRec { LibRec(id: "downloaded", name: L.t("lib.downloaded"), color: "#34d399") }
     static var folder: URL {
-        let u = Catalog.dataDir.appendingPathComponent("Téléchargements"); try? FileManager.default.createDirectory(at: u, withIntermediateDirectories: true); return u
+        guard Catalog.storeEnabled else {
+            let u = Catalog.dataDir.appendingPathComponent("Téléchargements"); try? FileManager.default.createDirectory(at: u, withIntermediateDirectories: true); return u
+        }
+        return Catalog.shared.folder(for: libraryRec)       // dossier de la bibliothèque « Téléchargées »
     }
     var running: Int { items.filter { if case .downloading = $0.state { return true }; if case .unpacking = $0.state { return true }; return false }.count }
 

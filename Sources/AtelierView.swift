@@ -184,10 +184,14 @@ final class Atelier: ObservableObject {
         return (safe.isEmpty ? "-" : safe) + " " + FontWriter.fingerprint(familyName)
     }
     var installURL: URL { Self.folder.appendingPathComponent(fileBase + ".ttf") }
+    /// Dossier de la bibliothèque « Mes écritures » (les essais automatiques gardent l'ancien dossier).
     static var folder: URL {
-        let u = Catalog.dataDir.appendingPathComponent("Mes écritures", isDirectory: true)
-        try? FileManager.default.createDirectory(at: u, withIntermediateDirectories: true)
-        return u
+        guard Catalog.storeEnabled else {
+            let u = Catalog.dataDir.appendingPathComponent("Mes écritures", isDirectory: true)
+            try? FileManager.default.createDirectory(at: u, withIntermediateDirectories: true)
+            return u
+        }
+        return Catalog.shared.folder(for: LibRec(id: "ecritures", name: L.t("ate.lib"), color: "#2C9ED6"))
     }
 
     func install() {

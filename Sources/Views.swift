@@ -126,6 +126,11 @@ struct MainView: View {
                     Text(L.t("stat.line", cat.familyCount, cat.fonts.count, cat.activeCount))
                     if cat.classifying { Text("· " + L.t("tb.classifying")) }
                     Spacer()
+                    if let r = cat.relocating {
+                        Text(L.t("lib.relocating", r.done, r.total)).monospacedDigit()
+                        ProgressView(value: Double(r.done), total: Double(max(r.total, 1))).progressViewStyle(.linear).tint(Theme.acc).frame(width: 180)
+                        Spacer()
+                    }
                     if let a = cat.activating {
                         Text(L.t(a.on ? "act.on" : "act.off", a.done, a.total)).monospacedDigit()
                         ProgressView(value: Double(a.done), total: Double(max(a.total, 1))).progressViewStyle(.linear).tint(Theme.acc).frame(width: 180)
@@ -151,13 +156,16 @@ struct MainView: View {
             let found = Integrations.detect()
             if found.isEmpty { integrationsAsked = true } else { DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { showWelcome = true } }
         }
+        .alert("mFONTS", isPresented: Binding(get: { cat.notice != nil }, set: { if !$0 { cat.notice = nil } })) {
+            Button(L.t("btn.ok")) {}
+        } message: { Text(cat.notice ?? "") }
         .alert("mFONTS", isPresented: Binding(get: { cat.lastError != nil }, set: { if !$0 { cat.lastError = nil } })) {
             Button(L.t("btn.ok")) {}
         } message: { Text(cat.lastError ?? "") }
         .onDrop(of: [.fileURL], isTargeted: nil) { providers in
             var urls: [URL] = []; let g = DispatchGroup()
             for p in providers { g.enter(); _ = p.loadObject(ofClass: URL.self) { u, _ in if let u { urls.append(u) }; g.leave() } }
-            g.notify(queue: .main) { _ = Catalog.shared.addFiles(urls, library: Catalog.shared.currentLibrary) }
+            g.notify(queue: .main) { Catalog.shared.addAny(urls) }
             return true
         }
     }
@@ -227,8 +235,8 @@ struct MainView: View {
 
     func addFonts() {
         let p = NSOpenPanel(); p.allowsMultipleSelection = true; p.canChooseDirectories = true
-        p.allowedContentTypes = [.font, .folder]
-        if p.runModal() == .OK { _ = cat.addFiles(p.urls, library: cat.currentLibrary) }
+        p.allowedContentTypes = [.font, .folder, .zip]
+        if p.runModal() == .OK { cat.addAny(p.urls) }
     }
 }
 
@@ -326,6 +334,21 @@ struct SidebarView: View {
         }
     }
 
+    /// Exporte la bibliothèque en .zip (polices + fiche), à l'endroit choisi.
+    func exportLibrary(_ l: LibRec) {
+        let p = NSSavePanel()
+        p.nameFieldStringValue = LibraryStore.clean(l.name) + ".zip"
+        p.allowedContentTypes = [.zip]
+        guard p.runModal() == .OK, let url = p.url else { return }
+        Task {
+            do {
+                let n = try await cat.exportLibrary(l.id, to: url)
+                NSWorkspace.shared.activateFileViewerSelecting([url])
+                cat.notice = L.t("lib.exported", l.name, n)
+            } catch { cat.lastError = L.t("lib.export.failed") }
+        }
+    }
+
     func head(_ t: String, plus: (() -> Void)? = nil) -> some View {
         HStack { Text(t.uppercased()).font(.system(size: 11.5, weight: .semibold)).foregroundStyle(Theme.t2); Spacer()
             if let plus { Button(action: plus) { Image(systemName: "plus") }.buttonStyle(.plain).foregroundStyle(Theme.t2) } }
@@ -348,6 +371,9 @@ struct SidebarView: View {
                             let allOn = !members.isEmpty && members.allSatisfy(\.enabled)
                             Button(allOn ? L.t("ctx.deactivate") : L.t("ctx.activate")) { cat.setActive(members, on: !allOn) }
                                 .disabled(members.isEmpty)
+                            Divider()
+                            Button(L.t("lib.export")) { exportLibrary(l) }.disabled(members.isEmpty)
+                            Button(L.t("lib.reveal")) { NSWorkspace.shared.open(cat.folder(for: l)) }
                             Divider()
                             Button(L.t("lib.rename")) { if let n = Prompt.text(L.t("lib.rename"), L.t("lib.name"), l.name) { cat.renameLibrary(l.id, n) } }
                             Button(L.t("lib.delete"), role: .destructive) {

@@ -86,14 +86,20 @@ final class Catalog: ObservableObject {
         hpos = n; navigating = true; selection = history[n]; navigating = false
     }
     @Published var lastError: String?
+    @Published var notice: String?
 
     private(set) var collFonts: [String: Set<String>] = [:]
     private(set) var tagFonts: [String: Set<String>] = [:]
     private var dupPS: Set<String> = []
     private(set) var autoFonts: [String: (doc: String, app: String, at: Double)] = [:]
-    private var db: DB!
+    private(set) var db: DB!
+    /// Copie des polices vers les dossiers des bibliothèques : (fichiers faits, total).
+    @Published var relocating: (done: Int, total: Int)?
+    var centralizeAgain = false
+    /// Les essais automatiques ne copient rien, sauf celui des bibliothèques sur disque.
+    nonisolated static let storeEnabled = !CommandLine.arguments.contains { $0.hasPrefix("--selftest") } || CommandLine.arguments.contains("--selftest-store")
 
-    static var dataDir: URL {
+    nonisolated static var dataDir: URL {
         let name = (Bundle.main.infoDictionary?["CFBundleName"] as? String) ?? "mFONTS"
         let u = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent(name)
         try? FileManager.default.createDirectory(at: u, withIntermediateDirectories: true)
@@ -119,10 +125,13 @@ final class Catalog: ObservableObject {
             ] { try db.exec(sql) }
             try? db.exec("ALTER TABLE font ADD COLUMN cls TEXT DEFAULT ''")
             try? db.exec("ALTER TABLE font ADD COLUMN missing INT DEFAULT 0")
+            try? db.exec("ALTER TABLE library ADD COLUMN folder TEXT DEFAULT ''")
             if !UserDefaults.standard.bool(forKey: "clsV2") { try? db.exec("UPDATE font SET cls=''"); UserDefaults.standard.set(true, forKey: "clsV2") }
             expireAutoActive()
             reload()
             classify()
+            // Au lancement : les polices pas encore rangées sont copiées dans le dossier de leur bibliothèque.
+            if Self.storeEnabled { DispatchQueue.main.asyncAfter(deadline: .now() + 2) { self.centralize() } }
         } catch { lastError = error.localizedDescription }
     }
 
@@ -377,18 +386,26 @@ final class Catalog: ObservableObject {
     }
     /// Bibliothèque affichée dans la barre latérale : les polices ajoutées y sont rangées.
     var currentLibrary: LibRec? { if case .library(let id) = selection { return libs.first { $0.id == id } }; return nil }
-    func renameLibrary(_ id: String, _ name: String) { try? db.exec("UPDATE library SET name=? WHERE id=?", [name, id]); reload() }
+    func renameLibrary(_ id: String, _ name: String) {
+        try? db.exec("UPDATE library SET name=? WHERE id=?", [name, id]); reload()
+        if Self.storeEnabled { renameFolder(id, name) }
+    }
     /// Range les polices dans une autre bibliothèque (le fichier ne bouge pas, seul le classement change).
     func moveFonts(_ list: [FontRec], toLibrary id: String) {
         guard !list.isEmpty else { return }
+        let plan = Self.storeEnabled ? planMove(list, to: id) : []
         try? db.exec("BEGIN")
         for f in list { try? db.exec("UPDATE font SET lib=? WHERE id=?", [id, f.id]) }
         try? db.exec("COMMIT")
         reload()
+        // Le fichier suit la police dans le dossier de sa nouvelle bibliothèque.
+        if Self.storeEnabled { relocate(plan) { self.centralize() } }
     }
     /// Supprime la bibliothèque ; ses polices restent au catalogue et passent dans « Ajoutées ».
     func deleteLibrary(_ id: String) {
         let members = fonts.filter { $0.lib == id }
+        let plan = Self.storeEnabled && id != "local" ? planMove(members, to: "local") : []
+        let oldFolder = folderName(id)
         if !members.isEmpty {
             guard id != "local" else { return }
             try? db.exec("INSERT OR IGNORE INTO library(id,name,color) VALUES(?,?,?)", ["local", L.t("lib.added"), "#2C9ED6"])
@@ -397,6 +414,8 @@ final class Catalog: ObservableObject {
         try? db.exec("DELETE FROM library WHERE id=?", [id])
         if selection == .library(id) { selection = .all }
         reload()
+        // Ses fichiers passent dans le dossier d'« Ajoutées » ; le dossier vide disparaît.
+        if Self.storeEnabled { relocate(plan) { self.removeFolderIfEmpty(oldFolder) } }
     }
 
     func createCollection(_ name: String, adding list: [FontRec] = []) {
@@ -509,6 +528,8 @@ final class Catalog: ObservableObject {
             reload()
         }
         rep.duplicates = counts["dup"] ?? 0
+        // Polices importées (RightFont…) : copiées dans le dossier de leur bibliothèque, les originaux restent en place.
+        if Self.storeEnabled { centralize() }
         return rep
     }
 
@@ -525,6 +546,8 @@ final class Catalog: ObservableObject {
             } else if exts.contains(u.pathExtension.lowercased()) { files.append(u) }
         }
         let lib = library ?? LibRec(id: "local", name: L.t("lib.added"), color: "#2C9ED6")
+        // Chaque police ajoutée est copiée dans le dossier de sa bibliothèque ; l'original ne bouge pas.
+        if Self.storeEnabled { files = adopt(files, into: lib) }
         var recs: [FontRec] = []
         var extras: [String: FontExtra] = [:]
         for u in files {

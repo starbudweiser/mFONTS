@@ -188,7 +188,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if let close = w.standardWindowButton(.closeButton), let zoom = w.standardWindowButton(.zoomButton), let bar = close.superview {
             label.translatesAutoresizingMaskIntoConstraints = false
             bar.addSubview(label)
-            NSLayoutConstraint.activate([label.centerYAnchor.constraint(equalTo: close.centerYAnchor),
+            // Capitales centrées sur les boutons : ligne de base = centre + demi-hauteur des capitales
+            // (+0,25 : à 1x, la ligne de base tombe au pixel du dessous, 0,4 px au lieu de 0,6 px trop haut).
+            let cap = NSFont.boldSystemFont(ofSize: 15).capHeight
+            NSLayoutConstraint.activate([label.firstBaselineAnchor.constraint(equalTo: close.centerYAnchor, constant: cap / 2 + 0.25),
                                          label.leadingAnchor.constraint(equalTo: zoom.trailingAnchor, constant: 14)])
         }
         w.isReleasedWhenClosed = false

@@ -125,16 +125,16 @@ struct HealthSidebarRow: View {
             Button { cat.selection = .health } label: {
             HStack(spacing: 8) {
                 Spacer(minLength: 0)
-                Image(systemName: "cross.case").frame(width: 16)
+                Image(systemName: "cross.case").font(.system(size: 15)).frame(width: 20)
                 Text(L.t("health.title")).lineLimit(1)
                 Spacer(minLength: 0)
                 if problems > 0 {
-                    Text(problems.formatted()).font(.system(size: 11.5, weight: .semibold)).monospacedDigit()
+                    Text(problems.formatted()).font(.system(size: 12.5, weight: .semibold)).monospacedDigit()
                         .foregroundStyle(on ? Color.white : Theme.warn).padding(.horizontal, 7).frame(height: 18)
                         .background(on ? Color.white.opacity(0.25) : Theme.warn.opacity(0.18), in: RoundedRectangle(cornerRadius: Theme.r))
                 }
             }
-            .padding(.horizontal, 9).frame(height: 29)
+            .padding(.horizontal, 9).frame(height: 34)
             .foregroundStyle(on ? Theme.selText : Color.primary)
             .background(on ? Theme.selFill : Color.clear, in: RoundedRectangle(cornerRadius: Theme.r))
             .contentShape(Rectangle())

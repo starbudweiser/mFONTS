@@ -103,7 +103,7 @@ struct MainView: View {
 
     var body: some View {
         HStack(spacing: 0) {
-            SidebarView().frame(width: 230)
+            SidebarView().frame(width: 252)
             Rectangle().fill(Theme.line).frame(width: 1)
             ZStack(alignment: .trailing) {
             if cat.selection == .health { HealthView() } else if cat.selection == .atelier { AtelierView() } else {
@@ -305,12 +305,12 @@ struct SidebarView: View {
         let on = cat.selection == sel
         return HStack(spacing: 8) {
             if let color { RoundedRectangle(cornerRadius: 3).fill(color).frame(width: 9, height: 9) }
-            if let icon { Image(systemName: icon).frame(width: 16) }
+            if let icon { Image(systemName: icon).font(.system(size: 15)).frame(width: 20) }
             Text(title).lineLimit(1)
             Spacer()
-            if !count.isEmpty { Text(Catalog.shared.counts[count].map { $0.formatted() } ?? "0").font(.system(size: 11.5)).opacity(0.7).monospacedDigit() }
+            if !count.isEmpty { Text(Catalog.shared.counts[count].map { $0.formatted() } ?? "0").font(.system(size: 12.5)).opacity(0.7).monospacedDigit() }
         }
-                .padding(.horizontal, 9).padding(.vertical, 6)
+                .padding(.horizontal, 9).padding(.vertical, 7)
         .foregroundStyle(on ? Theme.selText : Color.primary)
         .background(on ? Theme.selFill : Color.clear, in: RoundedRectangle(cornerRadius: Theme.r))
         .contentShape(Rectangle())
@@ -321,9 +321,9 @@ struct SidebarView: View {
     }
 
     func head(_ t: String, plus: (() -> Void)? = nil) -> some View {
-        HStack { Text(t.uppercased()).font(.system(size: 10.5, weight: .semibold)).foregroundStyle(Theme.t2); Spacer()
+        HStack { Text(t.uppercased()).font(.system(size: 11.5, weight: .semibold)).foregroundStyle(Theme.t2); Spacer()
             if let plus { Button(action: plus) { Image(systemName: "plus") }.buttonStyle(.plain).foregroundStyle(Theme.t2) } }
-            .padding(.leading, 8).padding(.top, 10)
+            .padding(.leading, 9).padding(.top, 12).padding(.bottom, 2)
     }
 
     var body: some View {
@@ -372,7 +372,7 @@ struct SidebarView: View {
         HealthSidebarRow()
         }
         .background(Theme.side)
-        .font(.system(size: 13))
+        .font(.system(size: 14))
     }
 }
 

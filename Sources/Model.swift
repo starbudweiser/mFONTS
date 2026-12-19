@@ -366,6 +366,39 @@ final class Catalog: ObservableObject {
         reload()
     }
 
+    // MARK: bibliothèques créées à la main
+    /// Bibliothèque vide créée par l'utilisateur ; renvoie son identifiant.
+    @discardableResult
+    func createLibrary(_ name: String, adding list: [FontRec] = []) -> String {
+        let id = "user-" + UUID().uuidString
+        try? db.exec("INSERT INTO library(id,name,color) VALUES(?,?,?)", [id, name, "#2C9ED6"])
+        if !list.isEmpty { moveFonts(list, toLibrary: id) } else { reload() }
+        return id
+    }
+    /// Bibliothèque affichée dans la barre latérale : les polices ajoutées y sont rangées.
+    var currentLibrary: LibRec? { if case .library(let id) = selection { return libs.first { $0.id == id } }; return nil }
+    func renameLibrary(_ id: String, _ name: String) { try? db.exec("UPDATE library SET name=? WHERE id=?", [name, id]); reload() }
+    /// Range les polices dans une autre bibliothèque (le fichier ne bouge pas, seul le classement change).
+    func moveFonts(_ list: [FontRec], toLibrary id: String) {
+        guard !list.isEmpty else { return }
+        try? db.exec("BEGIN")
+        for f in list { try? db.exec("UPDATE font SET lib=? WHERE id=?", [id, f.id]) }
+        try? db.exec("COMMIT")
+        reload()
+    }
+    /// Supprime la bibliothèque ; ses polices restent au catalogue et passent dans « Ajoutées ».
+    func deleteLibrary(_ id: String) {
+        let members = fonts.filter { $0.lib == id }
+        if !members.isEmpty {
+            guard id != "local" else { return }
+            try? db.exec("INSERT OR IGNORE INTO library(id,name,color) VALUES(?,?,?)", ["local", L.t("lib.added"), "#2C9ED6"])
+            try? db.exec("UPDATE font SET lib='local' WHERE lib=?", [id])
+        }
+        try? db.exec("DELETE FROM library WHERE id=?", [id])
+        if selection == .library(id) { selection = .all }
+        reload()
+    }
+
     func createCollection(_ name: String, adding list: [FontRec] = []) {
         let id = UUID().uuidString
         try? db.exec("INSERT INTO collection(id,name) VALUES(?,?)", [id, name])

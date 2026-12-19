@@ -36,10 +36,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if let i = CommandLine.arguments.firstIndex(of: "--selftest-atelier"), i + 1 < CommandLine.arguments.count {
             TypoSelfTest.runUI(dir: URL(fileURLWithPath: CommandLine.arguments[i + 1])); NSApp.terminate(nil); return
         }
+        if let i = CommandLine.arguments.firstIndex(of: "--selftest-harmonize"), i + 2 < CommandLine.arguments.count {
+            TypoSelfTest.harmonize(URL(fileURLWithPath: CommandLine.arguments[i + 1]), dir: URL(fileURLWithPath: CommandLine.arguments[i + 2])); NSApp.terminate(nil); return
+        }
         if let i = CommandLine.arguments.firstIndex(of: "--selftest-typo"), i + 1 < CommandLine.arguments.count {
             TypoSelfTest.run(dir: URL(fileURLWithPath: CommandLine.arguments[i + 1])); NSApp.terminate(nil); return
         }
         DemoData.loadIfNeeded()
+        if CommandLine.arguments.contains("--selftest-libs") { selfTestLibs(); NSApp.terminate(nil); return }
         if let i = CommandLine.arguments.firstIndex(of: "--selftest-settings"), i + 1 < CommandLine.arguments.count {
             let dir = CommandLine.arguments[i + 1]
             for t in SettingsTab.allCases {
@@ -347,6 +351,36 @@ extension AppDelegate {
     }
 
     /// Essai sans interface : importe les bibliothèques Right Fonts détectées, affiche le rapport puis quitte (sans activation).
+    /// Bibliothèques créées à la main : création, rangement, renommage, suppression (catalogue de la version dev).
+    func selfTestLibs() {
+        let c = Catalog.shared; var ok = true
+        func check(_ cond: Bool, _ m: String) { if !cond { ok = false; print("ÉCHEC : " + m) } }
+        guard let src = c.libs.first(where: { l in c.fonts.contains { $0.lib == l.id } }) else { print("ÉCHEC : catalogue vide"); return }
+        let pick = Array(c.fonts.filter { $0.lib == src.id }.prefix(3)), ids = Set(pick.map(\.id))
+        let id = c.createLibrary("Essai bibliothèque")
+        check(c.libs.contains { $0.id == id && $0.name == "Essai bibliothèque" }, "création")
+        check(!c.fonts.contains { $0.lib == id }, "vide à la création")
+        c.selection = .library(id); check(c.currentLibrary?.id == id, "bibliothèque affichée")
+        c.moveFonts(pick, toLibrary: id)
+        check(c.fonts.filter { $0.lib == id }.count == pick.count, "rangement")
+        c.renameLibrary(id, "Essai 2"); check(c.libs.first { $0.id == id }?.name == "Essai 2", "renommage")
+        c.deleteLibrary(id)
+        check(!c.libs.contains { $0.id == id }, "suppression")
+        check(c.selection == .all, "sélection rendue")
+        let moved = c.fonts.filter { ids.contains($0.id) }
+        check(moved.count == pick.count && moved.allSatisfy { $0.lib == "local" }, "polices gardées dans Ajoutées")
+        c.moveFonts(moved, toLibrary: src.id)
+        check(c.fonts.filter { ids.contains($0.id) }.allSatisfy { $0.lib == src.id }, "retour à l'origine")
+        if !c.fonts.contains(where: { $0.lib == "local" }), c.libs.contains(where: { $0.id == "local" }) {
+            let before = c.libs.count; c.deleteLibrary("local"); check(c.libs.count == before - 1, "Ajoutées vide supprimable")
+        }
+        let e = c.createLibrary("Essai 3", adding: Array(pick.prefix(1)))
+        check(c.fonts.first { $0.id == pick[0].id }?.lib == e, "création avec polices")
+        c.moveFonts(Array(pick.prefix(1)), toLibrary: src.id); c.deleteLibrary(e)
+        check(!c.libs.contains { $0.id == e }, "nettoyage")
+        print(ok ? "TOUT OK" : "ÉCHECS")
+    }
+
     func selfTest() {
         guard let folder = RightFontImporter.defaultFolder() else { print("aucun dossier Right Fonts"); exit(1) }
         let libs = RightFontImporter.detect(in: folder)

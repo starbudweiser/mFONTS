@@ -69,12 +69,18 @@ enum PlumeImport {
         out.penMM = width * scale
         out.total = f.glyphs.count
         var seen = Set<String>(), ink = 0.0
+        // Pour l'harmonisation : tous les tracés d'un caractère (les cases « e · 2 »… comprises), trois au plus, comme mPLUME.
+        var pools: [(String, [Harmonize.Trace])] = [], poolIndex: [String: Int] = [:]
         for g in f.glyphs {
             // Un seul caractère composé (NFC), imprimable, du plan de base : un « é » décomposé ne doit pas remplacer le « e ».
             let ch = g.char.precomposedStringWithCanonicalMapping
             guard ch.unicodeScalars.count == 1, let s = ch.unicodeScalars.first, s.value >= 0x21, s.value <= 0xFFFF, !(0x7F...0x9F).contains(s.value),
                   !(0xFDD0...0xFDEF).contains(s.value), s.value & 0xFFFE != 0xFFFE, !(0xFE00...0xFE0F).contains(s.value), s.value != 0x200D,
-                  !s.properties.isWhitespace, s.properties.generalCategory != .nonspacingMark, seen.insert(ch).inserted else { continue }
+                  !s.properties.isWhitespace, s.properties.generalCategory != .nonspacingMark else { continue }
+            let clean = g.traces.prefix(3).map(sanitize).filter { !$0.isEmpty }
+            if let i = poolIndex[ch] { pools[i].1 = Array((pools[i].1 + clean).prefix(3)) }
+            else if !clean.isEmpty { poolIndex[ch] = pools.count; pools.append((ch, clean)) }
+            guard seen.insert(ch).inserted else { continue }
             let traces = g.traces.prefix(3).compactMap { t -> FontGlyph? in
                 guard let r = raster(t.strokes, width: width, k: 12, maxMM: maxGlyphMM, maxHeightMM: maxGlyphMM, maxInk: maxTraceInk, maxPixels: maxGlyphPixels) else { return nil }
                 ink += r.length
@@ -89,18 +95,56 @@ enum PlumeImport {
                 out.alts.append((ch, alt))
             }
         }
+        var rowed: [[(Harmonize.Stroke, Int)]] = []
         if let lines = f.text, !lines.isEmpty {
-            // Une ligne à la fois : rastérisée, analysée, libérée.
+            // Traits rangés dans leur ligne (fichiers des versions de mPLUME d'avant le 19/12/2026).
+            rowed = lines.map { Harmonize.rerow($0.strokes.prefix(maxStrokes * 4).map { sanitize([$0]).first ?? [] }.filter { !$0.isEmpty }) }
+            // Une ligne à la fois : rastérisée, analysée, libérée. Guides du texte : hauteur d'x de 4 mm.
             out.text = TypoBuilder.analyze(count: lines.count) { i in
-                let l = lines[i]
-                guard let r = raster(l.strokes, width: width, k: 8, maxMM: maxLineMM, maxHeightMM: maxLineHeightMM, maxInk: maxLineInk, maxPixels: maxLinePixels) else { return nil }
+                guard let r = raster(rowed[i].map(\.0), width: width, k: 8, maxMM: maxLineMM, maxHeightMM: maxLineHeightMM, maxInk: maxLineInk, maxPixels: maxLinePixels) else { return nil }
                 ink += r.length
                 guard ink <= maxTotalInk else { return nil }
-                return TextInk(model: l.model.map { String($0.prefix(300)) }, pxPerMM: r.k, w: r.w, h: r.h, ink: r.ink, baselineRow: -r.origin.y * r.k, xHeightPx: xh * r.k)
+                return TextInk(model: lines[i].model.map { String($0.prefix(300)) }, pxPerMM: r.k, w: r.w, h: r.h, ink: r.ink, baselineRow: -r.origin.y * r.k, xHeightPx: textXHeight * r.k)
             }
         }
         guard !out.glyphs.isEmpty || out.text != nil else { throw PlumeError.empty }
+
+        // Tailles harmonisées (capitales 9 mm, hauteur d'x 6 mm) et approches d'après le blanc réel de chaque lettre.
+        if let h = Harmonize.apply(pools) {
+            var hz = TypoBuilder.Harmonized()
+            let hScale = TypoCell.xHeight / (Harmonize.capMM / Harmonize.capX)
+            var hInk = 0.0                          // budget d'encre à part : ces tracés doublent les bruts
+            for (ch, _) in pools {
+                let traces = (h[ch] ?? []).prefix(2).compactMap { t -> FontGlyph? in
+                    guard let r = raster(t, width: width, k: 12, maxMM: maxGlyphMM, maxHeightMM: maxGlyphMM, maxInk: maxTraceInk, maxPixels: maxGlyphPixels) else { return nil }
+                    hInk += r.length
+                    guard hInk <= maxTotalInk else { return nil }
+                    return TypoBuilder.outline(r.cell(ch), origin: r.origin, baseline: 0, scale: hScale, char: ch, alt: false)
+                }
+                guard hInk <= maxTotalInk else { throw PlumeError.tooBig }
+                guard let first = traces.first else { continue }
+                hz.glyphs.append((ch, first))
+                if let s = Harmonize.sides(ch, first.path, xU: TypoBuilder.xU) { hz.sides[first.name] = s }
+                if traces.count > 1 {
+                    var alt = traces[1]; alt.name += ".alt"; alt.unicodes = []
+                    hz.alts.append((ch, alt))
+                    if let s = Harmonize.sides(ch, alt.path, xU: TypoBuilder.xU) { hz.sides[alt.name] = s }
+                }
+            }
+            hz.spaceRatio = Harmonize.spaceRatio(rowed)
+            if !hz.glyphs.isEmpty { out.harmonized = hz }
+        }
         return out
+    }
+
+    /// Hauteur d'x des guides du texte de liaison (format .mplume) ; celle des caractères est dans `metrics`.
+    static let textXHeight = TypoTextLine.xHeight
+
+    /// Points gardés : au moins x et y, finis et raisonnables ; les traits vides sont retirés.
+    static func sanitize(_ t: MPlumeFile.Trace) -> Harmonize.Trace { sanitize(t.strokes) }
+    static func sanitize(_ strokes: [[[Double]]]) -> Harmonize.Trace {
+        strokes.prefix(maxStrokes * 4).map { s in s.prefix(maxPoints).filter { $0.count >= 2 && $0[0].isFinite && $0[1].isFinite && abs($0[0]) < 1000 && abs($0[1]) < 1000 } }
+            .filter { !$0.isEmpty }
     }
 
     static func clean(_ v: Double?, _ lo: Double, _ hi: Double) -> Double? {

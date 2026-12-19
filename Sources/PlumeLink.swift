@@ -184,9 +184,35 @@ final class PlumeConversation: @unchecked Sendable {
     private var nonceM = Data()
     private var key: SymmetricKey?
 
-    init(reply: @escaping (Data) -> Void, close: @escaping () -> Void) { self.reply = reply; self.close = close }
+    private let store: (Data, String) -> URL?
 
-    func handle(_ frame: Data) { queue.async { self.process(frame) } }
+    init(reply: @escaping (Data) -> Void, close: @escaping () -> Void,
+         store: @escaping (Data, String) -> URL? = { d, n in DispatchQueue.main.sync { PlumeLink.shared.store(d, name: n) } }) {
+        self.reply = reply; self.close = close; self.store = store
+    }
+
+    /// Essai seulement : conversation déjà authentifiée, en attente de l'en-tête d'envoi.
+    init(testKey: SymmetricKey, reply: @escaping (Data) -> Void, store: @escaping (Data, String) -> URL?) {
+        self.reply = reply; self.close = {}; self.store = store; self.key = testKey; self.state = .awaitHeader
+    }
+
+    /// Traitement synchrone : la limite de la trame suivante dépend de la précédente (l'en-tête « send » l'élève à 40 Mo).
+    /// Appelé depuis la file réseau ou Bluetooth, jamais depuis la file principale : les main.sync internes ne bloquent pas.
+    func handle(_ frame: Data) { queue.sync { self.process(frame) } }
+
+    /// Découpe les trames « longueur sur 4 octets + contenu » et les traite dans l'ordre.
+    /// Renvoie false si une trame dépasse la limite du moment : la connexion doit être coupée.
+    func drain(_ buffer: inout Data) -> Bool {
+        while buffer.count >= 4 {
+            let n = buffer.prefix(4).reduce(0) { $0 << 8 | Int($1) }
+            guard n > 0, n <= limit else { buffer = Data(); return false }
+            guard buffer.count >= 4 + n else { break }
+            let frame = Data(buffer.dropFirst(4).prefix(n))
+            buffer = Data(buffer.dropFirst(4 + n))
+            handle(frame)
+        }
+        return true
+    }
 
     private func json(_ d: Data) -> [String: Any]? { try? JSONSerialization.jsonObject(with: d) as? [String: Any] }
     private func send(_ o: [String: Any]) { if let d = try? JSONSerialization.data(withJSONObject: o) { reply(d) } }
@@ -270,7 +296,7 @@ final class PlumeConversation: @unchecked Sendable {
                   data.count == size, json(data)?["format"] as? String == "mplume" else {
                 sendSealed(["op": "error", "reason": "fichier illisible"]); return fail()
             }
-            let url = DispatchQueue.main.sync { PlumeLink.shared.store(data, name: name) }
+            let url = store(data, name)
             if let url { sendSealed(["op": "ok", "file": url.lastPathComponent]) } else { sendSealed(["op": "error", "reason": "écriture impossible"]) }
             state = .done
         case .done:
@@ -311,13 +337,7 @@ enum PlumeTCP {
         c.receive(minimumIncompleteLength: 1, maximumLength: 1 << 20) { chunk, _, done, error in
             var all = buffer
             if let chunk { all.append(chunk) }
-            while all.count >= 4 {
-                let n = all.prefix(4).reduce(0) { $0 << 8 | Int($1) }
-                guard n > 0, n <= conv.limit else { c.cancel(); return }
-                guard all.count >= 4 + n else { break }
-                conv.handle(Data(all.dropFirst(4).prefix(n)))
-                all = Data(all.dropFirst(4 + n))
-            }
+            guard conv.drain(&all) else { c.cancel(); return }
             if done || error != nil { return }
             receive(c, all, conv)
         }
@@ -378,13 +398,8 @@ final class PlumeBLE: NSObject, CBPeripheralManagerDelegate, @unchecked Sendable
             if let v = r.value { buffer.append(v) }
         }
         if let first = requests.first { p.respond(to: first, withResult: .success) }
-        while buffer.count >= 4 {
-            let n = buffer.prefix(4).reduce(0) { $0 << 8 | Int($1) }
-            guard let conversation, n > 0, n <= conversation.limit else { buffer = Data(); self.conversation?.closed(); self.conversation = nil; return }
-            guard buffer.count >= 4 + n else { break }
-            conversation.handle(Data(buffer.dropFirst(4).prefix(n)))
-            buffer = Data(buffer.dropFirst(4 + n))
-        }
+        guard let conversation else { buffer = Data(); return }
+        if !conversation.drain(&buffer) { conversation.closed(); self.conversation = nil }
     }
 
     func peripheralManagerIsReady(toUpdateSubscribers p: CBPeripheralManager) { pump() }

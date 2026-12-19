@@ -8,6 +8,7 @@ struct TypoOptions: Equatable, Sendable {
     var joins: Bool? = nil     // lettres attachées ; nil = d'après la feuille de texte
     var kerning = true
     var compose = true         // majuscules accentuées construites avec les accents seuls
+    var harmonize = true       // tracés de mPLUME : tailles égalisées et approches d'après le blanc réel (comme mPLUME)
 }
 
 /// Ce que la feuille de texte apprend de l'écriture courante (mesures ramenées à l'échelle des cases : hauteur d'x 6 mm).
@@ -33,6 +34,7 @@ enum TypoBuilder {
         var alternates = 0, kerning = 0, joinForms = 0
         var composed: [(String, FontGlyph)] = []
         var joined = false
+        var harmonized = false
         var text: TextStats?
     }
 
@@ -74,6 +76,15 @@ enum TypoBuilder {
         var read = 0, total = 0
         var penMM: Double?
         var text: TextStats?
+        var harmonized: Harmonized?      // tracés de mPLUME seulement
+    }
+
+    /// Glyphes d'un .mplume aux tailles harmonisées, approches de chaque lettre et espace des mots (fraction de la hauteur d'x).
+    struct Harmonized: Sendable {
+        var glyphs: [(String, FontGlyph)] = []
+        var alts: [(String, FontGlyph)] = []
+        var sides: [String: Harmonize.Side] = [:]
+        var spaceRatio: Double?
     }
 
     static func glyphs(_ s: ReadSheet) -> FaceGlyphs {
@@ -176,9 +187,23 @@ enum TypoBuilder {
         let sorted = faces.sorted { $0.face < $1.face }
         rep.faces = sorted.map(\.face)
         var raw: [String: FontGlyph] = [:], order: [String] = []
-        for f in sorted { for (k, g) in f.glyphs where raw[k] == nil { raw[k] = g; order.append(k) } }
+        // Tracés de mPLUME harmonisés : leurs glyphes remplacent les bruts, chacun avec ses approches.
+        // Une approche mesurée ne vaut que pour le glyphe retenu de la face qui l'a mesurée.
+        var sides: [String: Harmonize.Side] = [:], spaceRatio: Double?, harmonized = false
+        for f in sorted {
+            let h = o.harmonize ? f.harmonized : nil
+            if let h { harmonized = true; if spaceRatio == nil { spaceRatio = h.spaceRatio } }
+            for (k, g) in h?.glyphs ?? f.glyphs where raw[k] == nil { raw[k] = g; order.append(k); if let s = h?.sides[g.name] { sides[g.name] = s } }
+        }
         var alts: [String: FontGlyph] = [:]
-        if o.alternates { for f in sorted { for (k, g) in f.alts where alts[k] == nil && raw[k] != nil { alts[k] = g } } }
+        if o.alternates {
+            for f in sorted {
+                let h = o.harmonize ? f.harmonized : nil
+                for (k, g) in h?.alts ?? f.alts where alts[k] == nil && raw[k] != nil { alts[k] = g; if let s = h?.sides[g.name] { sides[g.name] = s } }
+            }
+        }
+        let rU = xU / 450
+        rep.harmonized = harmonized
         let text = sorted.compactMap(\.text).first
         rep.text = text
         let pen = max(0.2, min(2.0, sorted.compactMap(\.penMM).first ?? 0.55)) * unitsPerMM
@@ -188,7 +213,10 @@ enum TypoBuilder {
             for t in composable where raw[t] == nil {
                 let d = Array(t.decomposedStringWithCanonicalMapping.unicodeScalars)
                 guard d.count == 2, let m = markFor[d[1].value], let b = raw[String(d[0])], let mk = raw[m] else { continue }
-                let g = compose(b, mk, below: d[1].value == 0x327, char: t)
+                // Harmonisé (comme mPLUME) : accent 60 u au-dessus de la lettre, cédille 20 u sous la ligne de base ; approches de la lettre.
+                let hs = harmonized ? sides[b.name] : nil
+                let g = compose(b, mk, below: d[1].value == 0x327, char: t, gap: hs != nil ? (above: 60 * rU, below: 20 * rU) : nil)
+                if let hs { sides[g.name] = hs }
                 raw[t] = g; order.append(t); rep.composed.append((t, g))
             }
         }
@@ -198,15 +226,19 @@ enum TypoBuilder {
         let joined = o.joins ?? (text?.joined ?? false)
         rep.joined = joined
         let sb = joined ? 40.0 : (text?.letterGapMM).map { max(20, min(110, $0 * unitsPerMM / 2)) } ?? side
+        let measured = { (n: String) in sides[n] != nil }
         func finish(_ g: FontGlyph) -> FontGlyph {
-            var t = CGAffineTransform(translationX: sb, y: 0)
-            return FontGlyph(name: g.name, unicodes: g.unicodes, advance: Int((Double(g.advance) + 2 * sb).rounded()), path: g.path.copy(using: &t) ?? g.path)
+            let (l, r) = measured(g.name) ? (Double(sides[g.name]!.left), Double(sides[g.name]!.right)) : (sb, sb)
+            var t = CGAffineTransform(translationX: l, y: 0)
+            return FontGlyph(name: g.name, unicodes: g.unicodes, advance: max(1, Int((Double(g.advance) + l + r).rounded())), path: g.path.copy(using: &t) ?? g.path)
         }
         var glyphs = order.map { finish(raw[$0]!) }
         let altList = order.compactMap { k in alts[k].map { (k, finish($0)) } }
         glyphs += altList.map(\.1)
         rep.alternates = altList.count
-        let spaceW = (text?.wordGapMM).map { max(0.2 * xU, min(1.2 * xU, $0 * unitsPerMM - 2 * sb)) } ?? 0.55 * xU
+        // Harmonisé : l'espace garde son rapport à la taille de l'écriture des phrases (200 à 500 pour une hauteur d'x de 450).
+        let spaceW = harmonized ? min(500 * rU, max(200 * rU, (spaceRatio.map { $0 * 450 } ?? 300) * rU))
+            : (text?.wordGapMM).map { max(0.2 * xU, min(1.2 * xU, $0 * unitsPerMM - 2 * sb)) } ?? 0.55 * xU
         glyphs.insert(FontGlyph(name: "space", unicodes: [32, 0xA0], advance: Int(spaceW), path: CGMutablePath()), at: 0)
 
         var gsub = GSUBSpec()
@@ -253,7 +285,9 @@ enum TypoBuilder {
             let lowerish = { (n: String) in lowerNames.contains(n) || n.hasSuffix(".init") || n.hasSuffix(".fina") }
             // Au plus 400 glyphes crénés (le calcul croît au carré) : les formes de liaison passent en dernier.
             let capped = Array((kernable.filter { !$0.name.contains(".init") && !$0.name.contains(".fina") } + kernable.filter { $0.name.contains(".init") || $0.name.contains(".fina") }).prefix(400))
-            kern = kerning(capped, gap: 2 * sb, skip: { a, b in joined && lowerish(a) && lowerish(b) })
+            // Deux lettres aux approches mesurées sont déjà espacées d'après leur blanc réel : pas de crénage entre elles.
+            let base = { (n: String) -> String in n.components(separatedBy: ".init").first!.components(separatedBy: ".fina").first! }
+            kern = kerning(capped, gap: 2 * sb, skip: { a, b in (joined && lowerish(a) && lowerish(b)) || (measured(base(a)) && measured(base(b))) })
             rep.kerning = kern.count
         }
         let ascender = Int((TypoCell.capHeight + TypoCell.accentZone) * unitsPerMM)
@@ -271,9 +305,11 @@ enum TypoBuilder {
     // MARK: pièces
 
     /// Lettre + accent : l'accent est centré sur la lettre, au-dessus (ou dessous pour la cédille).
-    static func compose(_ b: FontGlyph, _ m: FontGlyph, below: Bool, char: String) -> FontGlyph {
+    static func compose(_ b: FontGlyph, _ m: FontGlyph, below: Bool, char: String, gap: (above: Double, below: Double)? = nil) -> FontGlyph {
         let bb = b.path.boundingBoxOfPath, mb = m.path.boundingBoxOfPath
-        let dy = below ? (bb.minY + 0.08 * xU) - mb.maxY : (bb.maxY + 0.1 * xU) - mb.minY
+        let dy: Double
+        if let gap { dy = below ? -gap.below - mb.maxY : bb.maxY + gap.above - mb.minY }
+        else { dy = below ? (bb.minY + 0.08 * xU) - mb.maxY : (bb.maxY + 0.1 * xU) - mb.minY }
         var t = CGAffineTransform(translationX: bb.midX - mb.midX, y: dy)
         let mark = m.path.copy(using: &t) ?? m.path
         var p = b.path.union(mark, using: .winding)

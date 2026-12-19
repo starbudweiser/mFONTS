@@ -51,6 +51,12 @@ enum Prompt {
         let s = f.stringValue.trimmingCharacters(in: .whitespaces)
         return s.isEmpty ? nil : s
     }
+    @MainActor static func confirm(_ title: String, _ message: String, _ ok: String) -> Bool {
+        let a = NSAlert()
+        a.messageText = title; a.informativeText = message
+        a.addButton(withTitle: ok); a.addButton(withTitle: L.t("btn.cancel"))
+        return a.runModal() == .alertFirstButtonReturn
+    }
 }
 
 struct Toggle18: View {
@@ -151,7 +157,7 @@ struct MainView: View {
         .onDrop(of: [.fileURL], isTargeted: nil) { providers in
             var urls: [URL] = []; let g = DispatchGroup()
             for p in providers { g.enter(); _ = p.loadObject(ofClass: URL.self) { u, _ in if let u { urls.append(u) }; g.leave() } }
-            g.notify(queue: .main) { _ = Catalog.shared.addFiles(urls) }
+            g.notify(queue: .main) { _ = Catalog.shared.addFiles(urls, library: Catalog.shared.currentLibrary) }
             return true
         }
     }
@@ -222,7 +228,7 @@ struct MainView: View {
     func addFonts() {
         let p = NSOpenPanel(); p.allowsMultipleSelection = true; p.canChooseDirectories = true
         p.allowedContentTypes = [.font, .folder]
-        if p.runModal() == .OK { _ = cat.addFiles(p.urls) }
+        if p.runModal() == .OK { _ = cat.addFiles(p.urls, library: cat.currentLibrary) }
     }
 }
 
@@ -334,7 +340,7 @@ struct SidebarView: View {
                 row(L.t("side.fav"), .favorites, count: "fav", icon: "star")
                 row(L.t("side.recent"), .recent, count: "rec", icon: "clock")
                 row(L.t("side.dups"), .duplicates, count: "dup", icon: "square.on.square")
-                head(L.t("side.libs"))
+                head(L.t("side.libs")) { if let n = Prompt.text(L.t("lib.new"), L.t("lib.name")) { cat.selection = .library(cat.createLibrary(n)) } }
                 ForEach(Array(cat.libs.enumerated()), id: \.element.id) { _, l in
                     row(l.name, .library(l.id), count: "lib:" + l.id, icon: "character.book.closed")
                         .contextMenu {
@@ -342,6 +348,14 @@ struct SidebarView: View {
                             let allOn = !members.isEmpty && members.allSatisfy(\.enabled)
                             Button(allOn ? L.t("ctx.deactivate") : L.t("ctx.activate")) { cat.setActive(members, on: !allOn) }
                                 .disabled(members.isEmpty)
+                            Divider()
+                            Button(L.t("lib.rename")) { if let n = Prompt.text(L.t("lib.rename"), L.t("lib.name"), l.name) { cat.renameLibrary(l.id, n) } }
+                            Button(L.t("lib.delete"), role: .destructive) {
+                                if members.isEmpty || Prompt.confirm(String(format: L.t("lib.delete.title"), l.name),
+                                                                     String(format: L.t("lib.delete.text"), members.count, L.t("lib.added")), L.t("lib.delete.ok")) {
+                                    cat.deleteLibrary(l.id)
+                                }
+                            }.disabled(l.id == "local" && !members.isEmpty)
                         }
                 }
                 head(L.t("side.sets"))
@@ -456,6 +470,11 @@ struct FamilyMenu: View {
             Button(L.t("ctx.newColl")) { if let n = Prompt.text(L.t("coll.new"), L.t("coll.name")) { cat.createCollection(n, adding: fonts) } }
         }
         if case .collection(let id) = cat.selection { Button(L.t("ctx.removeColl")) { cat.remove(fonts, fromCollection: id) } }
+        Menu(L.t("ctx.moveLib")) {
+            ForEach(cat.libs) { l in Button(l.name) { cat.moveFonts(fonts, toLibrary: l.id) }.disabled(fonts.allSatisfy { $0.lib == l.id }) }
+            Divider()
+            Button(L.t("ctx.newLib")) { if let n = Prompt.text(L.t("lib.new"), L.t("lib.name")) { cat.createLibrary(n, adding: fonts) } }
+        }
         Menu(L.t("ctx.tag")) {
             ForEach(cat.tags) { t in Button(t.name) { cat.add(fonts, toTag: t.id) } }
             Divider()

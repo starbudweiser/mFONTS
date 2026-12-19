@@ -2,6 +2,7 @@
 import AppKit
 import SwiftUI
 import Vision
+import CryptoKit
 
 enum TypoSelfTest {
     static func run(dir: URL) {
@@ -113,7 +114,32 @@ enum TypoSelfTest {
         check("noms PostScript distincts et lisibles (\(names.joined(separator: " ")))", Set(names).count == 4 && names[3].hasPrefix("Pocerk"))
         check("autre version de gabarit refusée", TypoTemplate.parseQR("MFONTS-TYPO|v9|f1|fr") == nil
               && TypoTemplate.parseCode(TypoTemplate.codeBits(face: 1, lang: "fr").enumerated().map { $0.offset == 4 ? !$0.element : $0.element }) == nil)
+        plumeLink(check)
         print(ok ? "TOUT OK" : "ÉCHECS")
+    }
+
+    /// Liaison mPLUME : l'en-tête et un fichier de plus de 64 Ko arrivent dans le même paquet réseau.
+    static func plumeLink(_ check: (String, Bool) -> Void) {
+        func frame(_ d: Data) -> Data { withUnsafeBytes(of: UInt32(d.count).bigEndian) { Data($0) } + d }
+        let key = SymmetricKey(size: .bits256)
+        func seal(_ d: Data) -> Data { (try? AES.GCM.seal(d, using: key).combined) ?? Data() }
+        // Contenu peu compressible : le fichier compressé dépasse largement 64 Ko.
+        let noise = Data((0..<300_000).map { _ in UInt8.random(in: 0...255) }).base64EncodedString()
+        let doc = (try? JSONSerialization.data(withJSONObject: ["format": "mplume", "version": 1, "pad": noise])) ?? Data()
+        let packed = ((try? (doc as NSData).compressed(using: .zlib)) as Data?) ?? Data()
+        let header = (try? JSONSerialization.data(withJSONObject: ["op": "send", "size": doc.count, "name": "Essai"])) ?? Data()
+        var stored: Data?, replies: [Data] = []
+        let conv = PlumeConversation(testKey: key, reply: { replies.append($0) }, store: { d, _ in stored = d; return URL(fileURLWithPath: "/tmp/essai.mplume") })
+        var buf = frame(seal(header)) + frame(seal(packed))
+        let payload = seal(packed).count
+        let kept = conv.drain(&buf)
+        let answer = replies.last.flatMap { try? AES.GCM.open(AES.GCM.SealedBox(combined: $0), using: key) }
+            .flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
+        check("mPLUME : en-tête + fichier de \(payload / 1024) Ko dans le même paquet, reçu entier", kept && payload > 64 * 1024 && stored == doc && answer?["op"] as? String == "ok")
+        // Sans authentification, une trame de plus de 64 Ko coupe toujours la connexion.
+        let stranger = PlumeConversation(reply: { _ in }, close: {}, store: { _, _ in nil })
+        var big = frame(Data(count: 100_000))
+        check("mPLUME : trame de 100 Ko refusée avant authentification", !stranger.drain(&big))
     }
 
     /// Page posée sur un fond plus grand, éventuellement tournée, code de marge éventuellement taché.
@@ -513,5 +539,53 @@ extension TypoSelfTest {
             host.cacheDisplay(in: host.bounds, to: rep)
             try? rep.representation(using: .png, properties: [:])?.write(to: dir.appendingPathComponent("pdf_\(dark ? "sombre" : "clair").png"))
         }
+    }
+}
+
+extension TypoSelfTest {
+    /// `--selftest-harmonize <fichier.mplume> <dossier>` : harmonisation d'une vraie écriture (comparaison avant / après).
+    static func harmonize(_ file: URL, dir: URL) {
+        var ok = true
+        func check(_ name: String, _ c: Bool) { print((c ? "OK   " : "ÉCHEC ") + name); if !c { ok = false } }
+        guard let data = try? Data(contentsOf: file), let face = try? PlumeImport.parse(data) else { print("ÉCHEC lecture"); return }
+        // Traits de texte rangés dans la mauvaise ligne (fichiers d'avant le 19/12/2026).
+        if let f = try? JSONDecoder().decode(MPlumeFile.self, from: data) {
+            let moved = (f.text ?? []).reduce(0) { n, l in
+                n + zip(PlumeImport.sanitize(l.strokes), Harmonize.rerow(PlumeImport.sanitize(l.strokes))).filter { $0.0.first?[1] != $0.1.0.first?[1] }.count }
+            print("traits de texte remis dans leur ligne : \(moved)")
+        }
+        guard let h = face.harmonized else { check("harmonisation calculée", false); return }
+        func spread(_ list: [(String, FontGlyph)], _ fam: String) -> (Double, Int) {
+            // Lettres sans accent (comparaison par scalaires : en Swift, « à » == « a » + accent), sans i ni j ni jambage descendant
+            // (le jambage est borné à 1,5 hauteur d'x, ce qui peut réduire la lettre entière).
+            let hs = list.filter { Harmonize.family($0.0) == fam && $0.0.decomposedStringWithCanonicalMapping.unicodeScalars.count == 1
+                                   && !["i", "j"].contains($0.0) && Double($0.1.path.boundingBoxOfPath.minY) > -0.25 * TypoBuilder.xU }
+                .map { Double($0.1.path.boundingBoxOfPath.maxY) }
+            guard hs.count > 2 else { return (0, hs.count) }
+            let m = hs.reduce(0, +) / Double(hs.count), sd = (hs.map { ($0 - m) * ($0 - m) }.reduce(0, +) / Double(hs.count)).squareRoot()
+            return (sd / m * 100, hs.count)
+        }
+        if ProcessInfo.processInfo.environment["HARMO_DEBUG"] != nil {
+            let raw = Dictionary(face.glyphs.map { ($0.0, $0.1) }, uniquingKeysWith: { a, _ in a })
+            for (c, g) in h.glyphs where Harmonize.family(c) == "x" || Harmonize.family(c) == "cap" {
+                print(c, Harmonize.family(c)!, Int(raw[c]?.path.boundingBoxOfPath.maxY ?? -1), Int(g.path.boundingBoxOfPath.maxY), Int(g.path.boundingBoxOfPath.minY))
+            }
+        }
+        for fam in ["x", "asc", "cap", "dig"] {
+            let a = spread(face.glyphs, fam), b = spread(h.glyphs, fam)
+            print(String(format: "%-4@ hauteurs : %5.1f %% → %4.1f %%  (%d lettres)", fam as NSString, a.0, b.0, b.1))
+            if fam == "x" || fam == "cap" { check("\(fam) : hauteurs égalisées (< 3 %)", b.0 < 3) }
+        }
+        check("approches mesurées : \(h.sides.count)", h.sides.count > 40)
+        let space = h.spaceRatio.map { Int(($0 * 450).rounded()) }
+        print("espace des mots : \(space.map(String.init) ?? "par défaut") / 450 (hauteur d'x)")
+        let sample = "Portez ce vieux whisky au juge blond qui fume. 1234567890"
+        for (name, on) in [("harmonisee", true), ("brute", false)] {
+            var o = TypoOptions(); o.harmonize = on
+            let (spec, rep) = TypoBuilder.spec(family: "Marie " + name, faces: [face], options: o)
+            check("\(name) : police écrite (\(rep.glyphs) glyphes, harmonisée : \(rep.harmonized))", rep.harmonized == on)
+            if let f = font(FontWriter.ttf(spec), 90) { specimen(f, sample, dir.appendingPathComponent("marie_\(name).png")) }
+        }
+        print(ok ? "TOUT OK" : "ÉCHECS")
     }
 }

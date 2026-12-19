@@ -527,6 +527,15 @@ struct AtelierView: View {
                 Toggle(L.t("ate.opt.alt"), isOn: $a.options.alternates)
                 Toggle(L.t("ate.opt.compose"), isOn: $a.options.compose)
                 Toggle(L.t("ate.opt.kern"), isOn: $a.options.kerning)
+                if a.faces[PlumeImport.face]?.harmonized != nil {
+                    HStack {
+                        Text(L.t("ate.opt.size"))
+                        Picker("", selection: $a.options.harmonize) {
+                            Text(L.t("ate.opt.size.on")).tag(true)
+                            Text(L.t("ate.opt.size.off")).tag(false)
+                        }.labelsHidden().fixedSize()
+                    }.help(L.t("ate.opt.size.help"))
+                }
                 HStack {
                     Text(L.t("ate.opt.joins"))
                     Picker("", selection: $a.options.joins) {

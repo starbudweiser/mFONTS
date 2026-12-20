@@ -189,19 +189,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         w.isMovableByWindowBackground = false
         w.title = "mFONTS"
         w.titleVisibility = .hidden
-        let label = NSTextField(labelWithAttributedString: {
-            let a = NSMutableAttributedString(string: "mFONTS", attributes: [.font: NSFont.boldSystemFont(ofSize: 15), .foregroundColor: NSColor.labelColor])
-            a.addAttribute(.foregroundColor, value: NSColor(srgbRed: 0x2C / 255, green: 0x9E / 255, blue: 0xD6 / 255, alpha: 1), range: NSRange(location: 0, length: 1))
-            return a }())
-        if let close = w.standardWindowButton(.closeButton), let zoom = w.standardWindowButton(.zoomButton), let bar = close.superview {
-            label.translatesAutoresizingMaskIntoConstraints = false
-            bar.addSubview(label)
-            // Capitales centrées sur les boutons : ligne de base = centre + demi-hauteur des capitales
-            // (+0,25 : à 1x, la ligne de base tombe au pixel du dessous, 0,4 px au lieu de 0,6 px trop haut).
-            let cap = NSFont.boldSystemFont(ofSize: 15).capHeight
-            NSLayoutConstraint.activate([label.firstBaselineAnchor.constraint(equalTo: close.centerYAnchor, constant: cap / 2 + 0.25),
-                                         label.leadingAnchor.constraint(equalTo: zoom.trailingAnchor, constant: 14)])
-        }
+        WindowChrome.apply(w)   // bandeau de titre Socle « Mix 2 » (52 px, boutons à 20 / 43 / 66)
         w.isReleasedWhenClosed = false
         let host = NSHostingController(rootView: MainView())
         host.sizingOptions = [.minSize]   // SwiftUI ne redimensionne pas la fenêtre : la taille retenue reste celle de l'utilisateur
@@ -218,6 +206,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         w.setFrameAutosaveName(Self.frameName)
         window = w
+        DispatchQueue.main.async { WindowChrome.placeButtons(w) }
     }
 
     @objc func showMain() {

@@ -148,6 +148,8 @@ struct MainView: View {
     }
 
     var body: some View {
+        VStack(spacing: 0) {
+        TitleBand(name: "mFONTS")
         HStack(spacing: 0) {
             SidebarView().frame(width: 252)
             Rectangle().fill(Theme.line).frame(width: 1)
@@ -179,6 +181,7 @@ struct MainView: View {
             if showFinder { FindDrawer(isPresented: $showFinder).transition(.move(edge: .trailing)) }
             }.clipped()
             .overlay(alignment: .bottom) { RelocBanner().padding(.bottom, 46) }
+        }
         }
         .onReceive(NotificationCenter.default.publisher(for: .toggleFinder)) { _ in withAnimation(.easeOut(duration: 0.25)) { showFinder.toggle() } }
         .overlay { HealthOverlay() }
@@ -443,7 +446,7 @@ struct SidebarView: View {
                     head(L.t("side.tags"))
                     ForEach(cat.tags) { t in row(t.name, .tag(t.id), count: "tag:" + t.id, icon: "tag") }
                 }
-            }.padding(.horizontal, 10).padding(.bottom, 10).padding(.top, 46)
+            }.padding(.horizontal, 10).padding(.bottom, 10).padding(.top, 12)
         }
         HealthSidebarRow()
         }

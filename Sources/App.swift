@@ -47,6 +47,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             StoreSelfTest.banner(to: URL(fileURLWithPath: CommandLine.arguments[i + 1])); NSApp.terminate(nil); return
         }
         if CommandLine.arguments.contains("--selftest-store") { StoreSelfTest.run(migrate: CommandLine.arguments.contains("--migrate")); NSApp.terminate(nil); return }
+        if let i = CommandLine.arguments.firstIndex(of: "--selftest-identify"), i + 1 < CommandLine.arguments.count {
+            IdentifySelfTest.run(URL(fileURLWithPath: CommandLine.arguments[i + 1])); NSApp.terminate(nil); return
+        }
         if CommandLine.arguments.contains("--selftest-libs") { selfTestLibs(); NSApp.terminate(nil); return }
         if let i = CommandLine.arguments.firstIndex(of: "--selftest-settings"), i + 1 < CommandLine.arguments.count {
             let dir = CommandLine.arguments[i + 1]
@@ -164,6 +167,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func application(_ app: NSApplication, open urls: [URL]) { AutoActivator.shared.openViaMFonts(urls) }
     @objc func toggleFinder() { showMain(); NotificationCenter.default.post(name: .toggleFinder, object: nil) }
+    @objc func toggleIdentify() { showMain(); NotificationCenter.default.post(name: .toggleIdentify, object: nil) }
+    /// Depuis la barre des menus : ouvre la fenêtre sur le panneau « Identifier une police » (sans le refermer s'il est déjà ouvert).
+    @objc func openIdentify() { IdentifyBridge.pendingOpen = true; showMain(); NotificationCenter.default.post(name: .openIdentify, object: nil) }
     @objc func openDocument() { AutoActivator.shared.chooseDocument() }
     func applicationWillTerminate(_ n: Notification) {
         Bridge.shared.stop()
@@ -254,6 +260,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let fileItem = NSMenuItem(); main.addItem(fileItem)
         let file = NSMenu(title: L.t("menu.file"))
         let find = file.addItem(withTitle: L.t("menu.find"), action: #selector(toggleFinder), keyEquivalent: "f"); find.keyEquivalentModifierMask = [.command, .shift]; find.target = self
+        let idf = file.addItem(withTitle: L.t("menu.identify"), action: #selector(toggleIdentify), keyEquivalent: "i"); idf.keyEquivalentModifierMask = [.command, .shift]; idf.target = self
         file.addItem(withTitle: L.t("menu.openDoc"), action: #selector(openDocument), keyEquivalent: "o").target = self
         fileItem.submenu = file
         let editItem = NSMenuItem(); main.addItem(editItem)
@@ -316,6 +323,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         m.addItem(.separator())
         m.addItem(withTitle: L.t("menu.deactivateAll"), action: #selector(deactivateAll), keyEquivalent: "").target = self
         m.addItem(withTitle: L.t("menu.open"), action: #selector(showMain), keyEquivalent: "").target = self
+        m.addItem(withTitle: L.t("menu.identify"), action: #selector(openIdentify), keyEquivalent: "").target = self
         m.addItem(withTitle: L.t("menu.settings"), action: #selector(showSettings), keyEquivalent: "").target = self
         m.addItem(withTitle: L.t("menu.about"), action: #selector(showAbout), keyEquivalent: "").target = self
         m.addItem(withTitle: L.t("menu.quit"), action: #selector(NSApplication.terminate(_:)), keyEquivalent: "").target = NSApp

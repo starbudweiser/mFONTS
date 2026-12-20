@@ -141,6 +141,12 @@ struct PortalWebView: NSViewRepresentable {
             if a.targetFrame == nil, let u = a.request.url { w.load(URLRequest(url: u)) }
             return nil
         }
+        // Champ « envoyer un fichier » d'un site : l'image du panneau « Identifier une police » si elle est prête, sinon le sélecteur habituel.
+        func webView(_ w: WKWebView, runOpenPanelWith p: WKOpenPanelParameters, initiatedByFrame f: WKFrameInfo, completionHandler: @escaping ([URL]?) -> Void) {
+            if let u = IdentifyBridge.pendingUpload, FileManager.default.fileExists(atPath: u.path) { completionHandler([u]); return }
+            let o = NSOpenPanel(); o.allowsMultipleSelection = p.allowsMultipleSelection; o.canChooseDirectories = false
+            o.begin { r in completionHandler(r == .OK ? o.urls : nil) }
+        }
         func download(_ d: WKDownload, decideDestinationUsing r: URLResponse, suggestedFilename: String, completionHandler: @escaping (URL?) -> Void) {
             let dir = FileManager.default.temporaryDirectory.appendingPathComponent("mfonts-web-" + UUID().uuidString)
             try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
@@ -219,6 +225,15 @@ struct FindDrawer: View {
         .onChange(of: cat.fonts.count) { _, _ in refreshInstalled() }
         .onChange(of: tab) { _, t in if t == 1 { startWeb() } }
         .onReceive(dl.$caught) { c in if c != nil { tab = 1; startWeb() } }
+        .onAppear { takeIdentifySite() }
+        .onReceive(NotificationCenter.default.publisher(for: .openIdentifySite)) { _ in DispatchQueue.main.async { takeIdentifySite() } }
+    }
+
+    /// Site d'identification demandé par le panneau « Identifier une police ».
+    func takeIdentifySite() {
+        guard let p = IdentifyBridge.pendingPortal else { return }
+        IdentifyBridge.pendingPortal = nil
+        portal = p; webStarted = true; tab = 1
     }
 
     func refreshInstalled() { installedKeys = Set(cat.fonts.map { FontIndex.compact($0.family) }) }

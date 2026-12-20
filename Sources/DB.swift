@@ -11,6 +11,10 @@ final class DB {
         func text(_ i: Int32) -> String { sqlite3_column_text(s, i).map { String(cString: $0) } ?? "" }
         func int(_ i: Int32) -> Int { Int(sqlite3_column_int64(s, i)) }
         func double(_ i: Int32) -> Double { sqlite3_column_double(s, i) }
+        func blob(_ i: Int32) -> Data {
+            guard let p = sqlite3_column_blob(s, i) else { return Data() }
+            return Data(bytes: p, count: Int(sqlite3_column_bytes(s, i)))
+        }
     }
 
     init(path: String, readOnly: Bool = false) throws {
@@ -30,6 +34,7 @@ final class DB {
             case let v as Int: sqlite3_bind_int64(st, n, Int64(v))
             case let v as Bool: sqlite3_bind_int64(st, n, v ? 1 : 0)
             case let v as Double: sqlite3_bind_double(st, n, v)
+            case let v as Data: _ = v.withUnsafeBytes { sqlite3_bind_blob(st, n, $0.baseAddress, Int32(v.count), DB.transient) }
             default: sqlite3_bind_null(st, n)
             }
         }

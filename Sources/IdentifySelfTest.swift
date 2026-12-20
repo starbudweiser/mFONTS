@@ -1,0 +1,126 @@
+// mFONTS — essai du panneau « Identifier une police » : recherche réelle et captures des vues, clair et sombre.
+import SwiftUI
+import AppKit
+import CoreText
+
+@MainActor
+enum IdentifySelfTest {
+    static func sign(_ text: String, font: String, size: CGFloat, angle: CGFloat) -> CGImage? {
+        let f = CTFontCreateWithName(font as CFString, size, nil)
+        let ln = CTLineCreateWithAttributedString(NSAttributedString(string: text, attributes: [kCTFontAttributeName as NSAttributedString.Key: f,
+                                                                                                kCTForegroundColorAttributeName as NSAttributedString.Key: CGColor(red: 0.94, green: 0.89, blue: 0.78, alpha: 1)]))
+        var a: CGFloat = 0, d: CGFloat = 0, l: CGFloat = 0
+        let w = CTLineGetTypographicBounds(ln, &a, &d, &l)
+        let W = Int(w + size * 1.6), H = Int(a + d + size * 1.4)
+        guard let c = CGContext(data: nil, width: W, height: H, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { return nil }
+        c.setFillColor(CGColor(red: 0.12, green: 0.23, blue: 0.18, alpha: 1)); c.fill(CGRect(x: 0, y: 0, width: W, height: H))
+        c.translateBy(x: CGFloat(W) / 2, y: CGFloat(H) / 2); c.rotate(by: angle); c.translateBy(x: -w / 2, y: -(a - d) / 2)
+        c.textPosition = .zero; CTLineDraw(ln, c)
+        return c.makeImage()
+    }
+
+    static func signCT(_ text: String, font: CTFont, angle: CGFloat) -> CGImage? {
+        let ln = CTLineCreateWithAttributedString(NSAttributedString(string: text, attributes: [kCTFontAttributeName as NSAttributedString.Key: font,
+                                                                                                kCTForegroundColorAttributeName as NSAttributedString.Key: CGColor(gray: 0.1, alpha: 1)]))
+        var a: CGFloat = 0, d: CGFloat = 0, l: CGFloat = 0
+        let w = CTLineGetTypographicBounds(ln, &a, &d, &l), size = CTFontGetSize(font)
+        let W = Int(w + size * 1.6), H = Int(a + d + size * 1.4)
+        guard let c = CGContext(data: nil, width: W, height: H, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { return nil }
+        c.setFillColor(CGColor(gray: 0.97, alpha: 1)); c.fill(CGRect(x: 0, y: 0, width: W, height: H))
+        c.textPosition = CGPoint(x: size * 0.8, y: size * 0.7 + d); CTLineDraw(ln, c)
+        return c.makeImage()
+    }
+
+    static func run(_ dir: URL) {
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        var ok = true
+        func check(_ n: String, _ c: Bool) { print((c ? "OK   " : "ÉCHEC ") + n); if !c { ok = false } }
+        func wait(_ cond: () -> Bool, _ limit: Double = 120) {
+            let end = Date().addingTimeInterval(limit)
+            while !cond() && Date() < end { RunLoop.main.run(until: Date().addingTimeInterval(0.1)) }
+        }
+        let idx = FMIndex.shared, m = IdentifyModel.shared
+        idx.prepare()
+        wait({ idx.count > 0 && idx.localProgress == nil }, 300)
+        RunLoop.main.run(until: Date().addingTimeInterval(1))
+        check("index prêt (\(idx.count) polices)", idx.count > 100)
+        m.sources = ["lib", "sys"]
+        if let warm = sign("Essai", font: "Helvetica", size: 60, angle: 0) {
+            var t = Date(); _ = FMReader.read(warm); print(String(format: "  1re lecture Vision : %.2f s", Date().timeIntervalSince(t)))
+            t = Date(); _ = FMReader.read(warm); print(String(format: "  2e lecture Vision : %.2f s", Date().timeIntervalSince(t)))
+        }
+        let cases: [(String, String)] = [("Boulangerie", "Didot"), ("Hamburgefonstiv", "Futura"), ("Brasserie du Port", "Baskerville"), ("Typographie", "Avenir Next")]
+        for (text, font) in cases {
+            guard let img = sign(text, font: font, size: 90, angle: -0.04) else { check("image \(font)", false); continue }
+            let t0 = Date()
+            m.load(img, remember: false)
+            wait({ m.phase == .done || m.phase == .noText }, 60)
+            let top = m.hits.prefix(5).map { $0.face.family }
+            let rank = m.hits.firstIndex { $0.face.family.hasPrefix(font) }
+            print("  « \(text) » en \(font) : lu « \(m.line?.text ?? "—") », \(String(format: "%.2f", Date().timeIntervalSince(t0))) s, 5 premières : \(top)")
+            check("\(font) parmi les 3 premières", (rank ?? 99) < 3)
+        }
+        // Correction d'une lettre et lettre écartée : la recherche se refait.
+        if let img = sign("Boulangerie", font: "Didot", size: 90, angle: -0.04) {
+            m.load(img, remember: false); wait({ m.phase == .done }, 60)
+            let n = m.hits.count
+            m.toggleExcluded(3); wait({ m.phase == .done }, 10); RunLoop.main.run(until: Date().addingTimeInterval(0.5))
+            check("lettre écartée, nouvelle recherche", m.hits.count == n && m.excluded.contains(3))
+            m.toggleExcluded(3); RunLoop.main.run(until: Date().addingTimeInterval(0.5))
+            m.correct(0, to: "D"); RunLoop.main.run(until: Date().addingTimeInterval(0.8))
+            check("lettre corrigée (B → D)", m.line?.text.hasPrefix("D") == true)
+            m.load(img, remember: false); wait({ m.phase == .done }, 60)
+        }
+        // Google Fonts : 30 familles téléchargées, signées, puis retrouvées.
+        if CommandLine.arguments.contains("--cloud") {
+            RemoteCatalog.shared.load()
+            wait({ !RemoteCatalog.shared.families.isEmpty }, 60)
+            let before = idx.cloudCount
+            idx.syncCloud(limit: 30)
+            RunLoop.main.run(until: Date().addingTimeInterval(1))
+            wait({ idx.cloudProgress == nil }, 300)
+            RunLoop.main.run(until: Date().addingTimeInterval(1))
+            check("Google Fonts : \(idx.cloudCount - before) familles indexées", idx.cloudCount - before >= 20)
+            let gfFam = RemoteCatalog.shared.families.filter { $0.source == "fontsource" && $0.preview != nil }.prefix(30)
+            if let fam = gfFam.first(where: { f in FMIndex.shared.faces(named: f.name).contains { $0.src == "gf" } }) {
+                let face = FMIndex.shared.faces(named: fam.name).first { $0.src == "gf" }!
+                var font: CTFont?
+                let sem = DispatchSemaphore(value: 0)
+                Task { font = await FMIndex.shared.font(face, size: 90); sem.signal() }
+                while sem.wait(timeout: .now() + 0.05) == .timedOut { RunLoop.main.run(until: Date().addingTimeInterval(0.05)) }
+                if let font, let img = signCT("Hamburgefonstiv", font: font, angle: 0) {
+                    m.sources = ["lib", "sys", "gf"]
+                    m.load(img, remember: false); wait({ m.phase == .done }, 60)
+                    let r = m.hits.firstIndex { $0.face.key == face.key }
+                    print("  \(fam.name) (Google Fonts) : rang \((r ?? 98) + 1), 1re \(m.hits.first?.face.name ?? "—")")
+                    check("police Google Fonts retrouvée parmi les 3 premières", (r ?? 99) < 3)
+                    m.sources = ["lib", "sys"]
+                }
+            }
+        }
+        // Captures.
+        for (name, scheme) in [("sombre", ColorScheme.dark), ("clair", .light)] {
+            NSApp.appearance = NSAppearance(named: scheme == .dark ? .darkAqua : .aqua)
+            for v in ["list", "proof", "sheet"] {
+                m.view = IdentifyModel.View3(rawValue: v)!
+                shot(dir.appendingPathComponent("idf_\(v)_\(name).png"), scheme)
+            }
+            let keep = m.image
+            m.reset(); shot(dir.appendingPathComponent("idf_vide_\(name).png"), scheme)
+            if let keep { m.load(keep, remember: false); wait({ m.phase == .done }, 60) }
+        }
+        print(ok ? "TOUT OK" : "DES ÉCHECS")
+    }
+
+    static func shot(_ url: URL, _ scheme: ColorScheme) {
+        let v = IdentifyDrawer(isPresented: .constant(true)).frame(width: 1010, height: 740).environment(\.colorScheme, scheme)
+        let host = NSHostingView(rootView: v); host.frame = NSRect(x: 0, y: 0, width: 1010, height: 740)
+        let w = NSWindow(contentRect: host.frame, styleMask: [.borderless], backing: .buffered, defer: false)
+        w.appearance = NSApp.appearance; w.contentView = host; w.layoutIfNeeded()
+        RunLoop.main.run(until: Date().addingTimeInterval(1.5))
+        if let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) {
+            host.cacheDisplay(in: host.bounds, to: rep)
+            try? rep.representation(using: .png, properties: [:])?.write(to: url)
+        }
+    }
+}

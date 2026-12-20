@@ -123,6 +123,7 @@ struct MainView: View {
     @State var showImport = false
     @State var showSize = false
     @State var showFinder = false
+    @State var showIdentify = false
     @AppStorage("integrationsAsked") var integrationsAsked = false
     @State var showWelcome = false
     @State var welcomeItems: [Integration] = []
@@ -179,11 +180,19 @@ struct MainView: View {
             }
             }
             if showFinder { FindDrawer(isPresented: $showFinder).transition(.move(edge: .trailing)) }
+            if showIdentify { IdentifyDrawer(isPresented: $showIdentify).transition(.move(edge: .trailing)) }
             }.clipped()
             .overlay(alignment: .bottom) { RelocBanner().padding(.bottom, 46) }
         }
         }
-        .onReceive(NotificationCenter.default.publisher(for: .toggleFinder)) { _ in withAnimation(.easeOut(duration: 0.25)) { showFinder.toggle() } }
+        .onReceive(NotificationCenter.default.publisher(for: .toggleFinder)) { _ in withAnimation(.easeOut(duration: 0.25)) { showFinder.toggle(); if showFinder { showIdentify = false } } }
+        .onReceive(NotificationCenter.default.publisher(for: .openIdentify)) { _ in IdentifyBridge.pendingOpen = false; withAnimation(.easeOut(duration: 0.25)) { showIdentify = true; showFinder = false } }
+        .onAppear { if IdentifyBridge.pendingOpen { IdentifyBridge.pendingOpen = false; showIdentify = true; showFinder = false } }
+        .onReceive(NotificationCenter.default.publisher(for: .toggleIdentify)) { _ in withAnimation(.easeOut(duration: 0.25)) { showIdentify.toggle(); if showIdentify { showFinder = false } } }
+        .onReceive(NotificationCenter.default.publisher(for: .openIdentifySite)) { n in
+            IdentifyBridge.pendingPortal = n.object as? Portal
+            withAnimation(.easeOut(duration: 0.25)) { showIdentify = false; showFinder = true }
+        }
         .overlay { HealthOverlay() }
         .background(Theme.bg)
         .ignoresSafeArea(.container, edges: .top)
@@ -264,7 +273,8 @@ struct MainView: View {
             } label: { Image(systemName: "arrow.up.arrow.down").font(.system(size: 14)).foregroundStyle(Theme.t2).frame(width: 28, height: 28) }
                 .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().help(L.t("tb.sort"))
             icon("info.circle", on: showInfo, help: L.t("tb.info")) { showInfo.toggle() }
-            icon("globe", on: showFinder, help: L.t("tb.find")) { withAnimation(.easeOut(duration: 0.25)) { showFinder.toggle() } }
+            icon("text.viewfinder", on: showIdentify, help: L.t("tb.identify")) { withAnimation(.easeOut(duration: 0.25)) { showIdentify.toggle(); if showIdentify { showFinder = false } } }
+            icon("globe", on: showFinder, help: L.t("tb.find")) { withAnimation(.easeOut(duration: 0.25)) { showFinder.toggle(); if showFinder { showIdentify = false } } }
             icon("gearshape", help: L.t("menu.settings")) { AppDelegate.shared.showSettings() }
             Button(L.t("tb.import")) { showImport = true }.fixedSize()
             Button(L.t("tb.add")) { addFonts() }.buttonStyle(.borderedProminent).tint(Theme.acc).fixedSize()

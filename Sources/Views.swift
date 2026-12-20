@@ -71,6 +71,46 @@ struct Toggle18: View {
     }
 }
 
+/// Bandeau flottant du rangement des polices dans leurs dossiers, visible dans toutes les vues.
+struct RelocBanner: View {
+    @ObservedObject var cat = Catalog.shared
+    var body: some View {
+        Group {
+            if let r = cat.relocating, r.total >= Catalog.bannerMin {
+                HStack(spacing: 12) {
+                    Image(systemName: "shippingbox").font(.system(size: 18)).foregroundStyle(Theme.acc).frame(width: 24)
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack(alignment: .firstTextBaseline) {
+                            Text(L.t("lib.relocating.title")).font(.system(size: 13, weight: .medium)).foregroundStyle(Theme.text).lineLimit(1)
+                            Spacer(minLength: 10)
+                            Text("\(r.done.formatted()) / \(r.total.formatted())").font(.system(size: 12)).foregroundStyle(Theme.t2).monospacedDigit()
+                        }
+                        GeometryReader { g in
+                            ZStack(alignment: .leading) {
+                                Capsule().fill(Theme.ctl)
+                                Capsule().fill(Theme.acc).frame(width: max(6, g.size.width * CGFloat(r.done) / CGFloat(max(r.total, 1))))
+                            }
+                        }.frame(height: 6)
+                    }
+                }
+            } else if let n = cat.relocDone {
+                HStack(spacing: 12) {
+                    Image(systemName: "checkmark.circle.fill").font(.system(size: 18)).foregroundStyle(Theme.acc).frame(width: 24)
+                    Text(L.t("lib.relocated", n)).font(.system(size: 13, weight: .medium)).foregroundStyle(Theme.text)
+                    Spacer(minLength: 8)
+                    Button(L.t("lib.reveal")) { NSWorkspace.shared.open(LibraryStore.root); cat.relocDone = nil }
+                }
+            }
+        }
+        .padding(.horizontal, 16).padding(.vertical, 13).frame(width: 500)
+        .background(Theme.card, in: RoundedRectangle(cornerRadius: 12))
+        .overlay(RoundedRectangle(cornerRadius: 12).stroke(Theme.line, lineWidth: 1))
+        .opacity(cat.relocating.map { $0.total >= Catalog.bannerMin } ?? (cat.relocDone != nil) ? 1 : 0)
+        .allowsHitTesting(cat.relocDone != nil)
+        .animation(.easeOut(duration: 0.2), value: cat.relocDone)
+    }
+}
+
 struct MainView: View {
     @ObservedObject var cat = Catalog.shared
     @Environment(\.colorScheme) private var scheme
@@ -126,11 +166,6 @@ struct MainView: View {
                     Text(L.t("stat.line", cat.familyCount, cat.fonts.count, cat.activeCount))
                     if cat.classifying { Text("· " + L.t("tb.classifying")) }
                     Spacer()
-                    if let r = cat.relocating {
-                        Text(L.t("lib.relocating", r.done, r.total)).monospacedDigit()
-                        ProgressView(value: Double(r.done), total: Double(max(r.total, 1))).progressViewStyle(.linear).tint(Theme.acc).frame(width: 180)
-                        Spacer()
-                    }
                     if let a = cat.activating {
                         Text(L.t(a.on ? "act.on" : "act.off", a.done, a.total)).monospacedDigit()
                         ProgressView(value: Double(a.done), total: Double(max(a.total, 1))).progressViewStyle(.linear).tint(Theme.acc).frame(width: 180)
@@ -143,6 +178,7 @@ struct MainView: View {
             }
             if showFinder { FindDrawer(isPresented: $showFinder).transition(.move(edge: .trailing)) }
             }.clipped()
+            .overlay(alignment: .bottom) { RelocBanner().padding(.bottom, 46) }
         }
         .onReceive(NotificationCenter.default.publisher(for: .toggleFinder)) { _ in withAnimation(.easeOut(duration: 0.25)) { showFinder.toggle() } }
         .overlay { HealthOverlay() }
@@ -509,6 +545,12 @@ struct FamilyMenu: View {
         if case .tag(let id) = cat.selection { Button(L.t("ctx.untag")) { cat.remove(fonts, fromTag: id) } }
         Divider()
         Button(L.t("ctx.reveal")) { NSWorkspace.shared.activateFileViewerSelecting(fonts.map(\.url)) }
+        Divider()
+        Button(L.t("ctx.delete")) {
+            let fams = Set(fonts.map(\.family))
+            let name = fams.count == 1 ? fams.first! : String(fams.count)
+            if Prompt.confirm(L.t("font.delete.title", name), L.t("font.delete.text", fonts.count), L.t("font.delete.ok")) { cat.deleteFonts(fonts) }
+        }
     }
 }
 

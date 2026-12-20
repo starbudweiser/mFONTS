@@ -95,6 +95,9 @@ final class Catalog: ObservableObject {
     private(set) var db: DB!
     /// Copie des polices vers les dossiers des bibliothèques : (fichiers faits, total).
     @Published var relocating: (done: Int, total: Int)?
+    @Published var relocDone: Int?
+    /// Rangements en attente qu'un autre se termine.
+    var relocQueued = 0
     var centralizeAgain = false
     /// Les essais automatiques ne copient rien, sauf celui des bibliothèques sur disque.
     nonisolated static let storeEnabled = !CommandLine.arguments.contains { $0.hasPrefix("--selftest") } || CommandLine.arguments.contains("--selftest-store")
@@ -418,6 +421,28 @@ final class Catalog: ObservableObject {
         if Self.storeEnabled { relocate(plan) { self.removeFolderIfEmpty(oldFolder) } }
     }
 
+    /// Retire des polices du catalogue. Les copies rangées par mFONTS dans les bibliothèques vont à la corbeille
+    /// (sauf si une autre police s'en sert) ; un fichier hors des bibliothèques n'est jamais touché.
+    func deleteFonts(_ list: [FontRec]) {
+        guard !list.isEmpty else { return }
+        for f in list where f.enabled { _ = Activation.set(f, on: false, persistent: true) }
+        let ids = Set(list.map(\.id))
+        try? db.transaction {
+            for id in ids {
+                for t in ["fontCollection", "fontTag", "autoActive"] { try? db.exec("DELETE FROM \(t) WHERE font=?", [id]) }
+                try? db.exec("DELETE FROM font WHERE id=?", [id])
+            }
+        }
+        let root = LibraryStore.root
+        let kept = Set(fonts.filter { !ids.contains($0.id) }.map(\.path))
+        for p in Set(list.map(\.path)) where LibraryStore.isInside(p, root) && !kept.contains(p) {
+            try? FileManager.default.trashItem(at: URL(fileURLWithPath: p), resultingItemURL: nil)
+        }
+        FontCache.reset()
+        reload()
+        if let s = selectedFamily, !fonts.contains(where: { $0.family == s }) { selectedFamily = nil }
+    }
+
     func createCollection(_ name: String, adding list: [FontRec] = []) {
         let id = UUID().uuidString
         try? db.exec("INSERT INTO collection(id,name) VALUES(?,?)", [id, name])
@@ -546,6 +571,8 @@ final class Catalog: ObservableObject {
             } else if exts.contains(u.pathExtension.lowercased()) { files.append(u) }
         }
         let lib = library ?? LibRec(id: "local", name: L.t("lib.added"), color: "#2C9ED6")
+        let fixed = repairMissing(files)
+        files = fixed.rest
         // Chaque police ajoutée est copiée dans le dossier de sa bibliothèque ; l'original ne bouge pas.
         if Self.storeEnabled { files = adopt(files, into: lib) }
         var recs: [FontRec] = []
@@ -567,8 +594,8 @@ final class Catalog: ObservableObject {
             }
         }
         let payload = ImportPayload(libs: [lib], fonts: recs, extras: extras, collections: [], fontCollections: [], tags: [], fontTags: [], activeIDs: [], skipped: 0, errors: [])
-        _ = apply(payload, options: ImportOptions())
-        return recs.count
+        if !recs.isEmpty { _ = apply(payload, options: ImportOptions()) }
+        return recs.count + fixed.repaired
     }
 }
 

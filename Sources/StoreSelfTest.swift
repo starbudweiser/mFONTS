@@ -1,16 +1,39 @@
 // mFONTS — essais des bibliothèques sur disque (`--selftest-store [--migrate]`), sur le catalogue de la version dev.
 import AppKit
 import CoreText
+import SwiftUI
 
 @MainActor
 enum StoreSelfTest {
+    /// Captures du bandeau de rangement (en cours, terminé), en clair et en sombre.
+    static func banner(to dir: URL) {
+        let c = Catalog.shared
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        for (name, scheme) in [("sombre", ColorScheme.dark), ("clair", .light)] {
+            NSApp.appearance = NSAppearance(named: scheme == .dark ? .darkAqua : .aqua)
+            for (state, set) in [("encours", { c.relocDone = nil; c.relocating = (2380, 6649) }), ("fini", { c.relocating = nil; c.relocDone = 6642 })] as [(String, () -> Void)] {
+                set()
+                let v = RelocBanner().padding(30).background(Theme.bg).environment(\.colorScheme, scheme)
+                let host = NSHostingView(rootView: v); host.frame = NSRect(x: 0, y: 0, width: 560, height: 140)
+                let w = NSWindow(contentRect: host.frame, styleMask: [.borderless], backing: .buffered, defer: false)
+                w.appearance = NSApp.appearance; w.contentView = host; w.layoutIfNeeded()
+                RunLoop.main.run(until: Date().addingTimeInterval(0.3))
+                if let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) {
+                    host.cacheDisplay(in: host.bounds, to: rep)
+                    try? rep.representation(using: .png, properties: [:])?.write(to: dir.appendingPathComponent("banner_\(state)_\(name).png"))
+                }
+            }
+        }
+        c.relocating = nil; c.relocDone = nil
+    }
+
     static func run(migrate: Bool) {
         let c = Catalog.shared, fm = FileManager.default
         var ok = true
         func check(_ name: String, _ cond: Bool) { print((cond ? "OK   " : "ÉCHEC ") + name); if !cond { ok = false } }
         func wait(_ limit: Double = 600) {
             let end = Date().addingTimeInterval(limit)
-            repeat { RunLoop.main.run(until: Date().addingTimeInterval(0.1)) } while (c.relocating != nil || c.centralizeAgain) && Date() < end
+            repeat { RunLoop.main.run(until: Date().addingTimeInterval(0.1)) } while (c.relocating != nil || c.centralizeAgain || c.relocQueued > 0) && Date() < end
             RunLoop.main.run(until: Date().addingTimeInterval(0.3))
         }
         func registered(_ path: String) -> Bool {
@@ -77,6 +100,18 @@ enum StoreSelfTest {
         let renamed = c.fonts.first { $0.id == first.id }!
         check("renommage : police toujours active", renamed.enabled && registered(renamed.path))
 
+        // 3 bis. Police manquante retrouvée : l'ajout du fichier la répare dans sa bibliothèque, sans doublon.
+        if let g = mine.first(where: { $0.id != first.id && !$0.enabled && $0.path.hasSuffix(".ttf") }),
+           let orig = files.first(where: { g.path.hasSuffix($0.lastPathComponent) }) {
+            try? fm.moveItem(atPath: g.path, toPath: src.appendingPathComponent("parti.ttf").path)
+            try? c.db.exec("UPDATE font SET missing=1 WHERE id=?", [g.id]); c.reload()
+            let count = c.fonts.count
+            let back = c.addFiles([orig], library: lib1); wait()
+            let h = c.fonts.first { $0.id == g.id }
+            check("police retrouvée : réparée dans sa bibliothèque, sans doublon", back == 1 && c.fonts.count == count
+                  && h.map { !$0.missing && $0.lib == id2 && LibraryStore.isInside($0.path, dir3) && fm.fileExists(atPath: $0.path) } ?? false)
+        } else { check("police retrouvée : police d'essai disponible", false) }
+
         // 4. Export (avec un favori et une collection), puis suppression, puis réimport.
         c.setStar([mine[0]], true)
         c.createCollection("Essai collection", adding: [mine[0]])
@@ -104,6 +139,12 @@ enum StoreSelfTest {
         check("réimport : bibliothèque recréée avec \(backFonts.count) polices", back != nil && backFonts.count == mine.count
               && backFonts.allSatisfy { LibraryStore.isInside($0.path, c.folder(forLibrary: $0.lib)) })
         check("réimport : favori et collection retrouvés", backFonts.contains { $0.starred && c.fontCollsFor($0).contains { $0.name == "Essai collection" } })
+
+        // 5. Suppression de polices : retirées du catalogue, copies à la corbeille, originaux intacts.
+        let gone = backFonts.map(\.path)
+        c.deleteFonts(backFonts + c.fonts.filter { f in kept.contains { $0.id == f.id } })
+        check("suppression de polices : retirées du catalogue", !c.fonts.contains { f in backFonts.contains { $0.id == f.id } || kept.contains { $0.id == f.id } })
+        check("suppression de polices : copies parties, originaux intacts", gone.allSatisfy { !fm.fileExists(atPath: $0) } && files.allSatisfy { fm.fileExists(atPath: $0.path) })
 
         // Nettoyage : bibliothèques et collection d'essai retirées (les fichiers restent dans « Ajoutées » de la version dev).
         if let back { c.deleteLibrary(back.id); wait() }

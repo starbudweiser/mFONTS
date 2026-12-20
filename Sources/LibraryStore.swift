@@ -52,7 +52,7 @@ enum LibraryStore {
                 if m.move { try fm.moveItem(atPath: m.from, toPath: m.to.path) } else { try fm.copyItem(atPath: m.from, toPath: m.to.path) }
                 out.append(m.to.path)
             } catch { out.append(nil) }
-            if i % 20 == 19 { progress(i + 1) }
+            if i % 10 == 9 || i == plan.count - 1 { progress(i + 1) }
         }
         return out
     }
@@ -78,6 +78,9 @@ enum LibraryStore {
 }
 
 extension Catalog {
+    /// En dessous, le rangement est trop court pour mériter le bandeau.
+    nonisolated static let bannerMin = 20
+
     // MARK: dossiers
 
     /// Dossier de la bibliothèque (créé au besoin, nommé d'après elle, unique). La bibliothèque est créée si elle n'existe pas.
@@ -124,6 +127,33 @@ extension Catalog {
         }
     }
 
+    /// Fichiers ajoutés qui correspondent à des polices manquantes (même nom PostScript) : ils réparent ces
+    /// polices dans leur bibliothèque d'origine au lieu d'en créer des doublons. Renvoie les fichiers restants.
+    func repairMissing(_ files: [URL]) -> (rest: [URL], repaired: Int) {
+        let lost = Dictionary(grouping: fonts.filter(\.missing), by: \.ps)
+        guard !lost.isEmpty else { return (files, 0) }
+        var rest: [URL] = [], plan: [LibraryStore.Move] = [], taken: [String: Set<String>] = [:], n = 0
+        for u in files {
+            let ds = (CTFontManagerCreateFontDescriptorsFromURL(u as CFURL) as? [CTFontDescriptor]) ?? []
+            let names = ds.compactMap { CTFontDescriptorCopyAttribute($0, kCTFontNameAttribute) as? String }
+            let hits = names.flatMap { lost[$0] ?? [] }
+            guard !names.isEmpty, names.allSatisfy({ lost[$0] != nil }) else { rest.append(u); continue }
+            n += hits.count
+            for (lib, group) in Dictionary(grouping: hits, by: \.lib) {
+                if Self.storeEnabled {
+                    let dir = folder(forLibrary: lib)
+                    var t = taken[dir.path] ?? []
+                    plan.append(.init(from: u.path, to: LibraryStore.free(dir, u.lastPathComponent, taken: &t), move: false, ids: group.map(\.id)))
+                    taken[dir.path] = t
+                } else {
+                    for f in group { try? db.exec("UPDATE font SET path=?, missing=0 WHERE id=?", [u.path, f.id]) }
+                }
+            }
+        }
+        if Self.storeEnabled { relocate(plan) } else if n > 0 { reload() }
+        return (rest, n)
+    }
+
     // MARK: regroupement
 
     /// Met chaque police dans le dossier de sa bibliothèque (copie ; fichiers de mFONTS déplacés), en tâche de fond.
@@ -155,7 +185,7 @@ extension Catalog {
     /// emplacement puis réactivées au nouveau (même portée : session pour l'activation à la demande).
     func relocate(_ plan: [LibraryStore.Move], then: (() -> Void)? = nil) {
         guard !plan.isEmpty else { then?(); return }
-        if relocating != nil { DispatchQueue.main.asyncAfter(deadline: .now() + 1) { self.relocate(plan, then: then) }; return }
+        if relocating != nil { relocQueued += 1; DispatchQueue.main.asyncAfter(deadline: .now() + 1) { self.relocQueued -= 1; self.relocate(plan, then: then) }; return }
         relocating = (0, plan.count)
         let byID = Dictionary(fonts.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
         let active = plan.flatMap(\.ids).compactMap { byID[$0] }.filter(\.enabled)
@@ -165,7 +195,7 @@ extension Catalog {
             let result = LibraryStore.perform(plan) { n in Task { @MainActor in self.relocating = (n, total) } }
             await MainActor.run {
                 try? self.db.transaction {
-                    for (m, p) in zip(plan, result) { if let p { for id in m.ids { try? self.db.exec("UPDATE font SET path=? WHERE id=?", [p, id]) } } }
+                    for (m, p) in zip(plan, result) { if let p { for id in m.ids { try? self.db.exec("UPDATE font SET path=?, missing=0 WHERE id=?", [p, id]) } } }
                 }
                 FontCache.reset()
                 self.reload()
@@ -177,6 +207,11 @@ extension Catalog {
                 let failed = result.filter { $0 == nil }.count
                 if failed > 0 { self.lastError = L.t("lib.copy.failed", failed) }
                 self.relocating = nil
+                if total >= Catalog.bannerMin {
+                    let n = total - failed
+                    self.relocDone = n
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 8) { if self.relocDone == n { self.relocDone = nil } }
+                }
                 then?()
                 if self.centralizeAgain { self.centralizeAgain = false; self.centralize() }
             }

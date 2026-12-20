@@ -43,6 +43,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             TypoSelfTest.run(dir: URL(fileURLWithPath: CommandLine.arguments[i + 1])); NSApp.terminate(nil); return
         }
         DemoData.loadIfNeeded()
+        if let i = CommandLine.arguments.firstIndex(of: "--selftest-banner"), i + 1 < CommandLine.arguments.count {
+            StoreSelfTest.banner(to: URL(fileURLWithPath: CommandLine.arguments[i + 1])); NSApp.terminate(nil); return
+        }
         if CommandLine.arguments.contains("--selftest-store") { StoreSelfTest.run(migrate: CommandLine.arguments.contains("--migrate")); NSApp.terminate(nil); return }
         if CommandLine.arguments.contains("--selftest-libs") { selfTestLibs(); NSApp.terminate(nil); return }
         if let i = CommandLine.arguments.firstIndex(of: "--selftest-settings"), i + 1 < CommandLine.arguments.count {

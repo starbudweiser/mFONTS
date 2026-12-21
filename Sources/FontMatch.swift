@@ -192,15 +192,18 @@ struct FMLine: Sendable {
     /// Ligne entière à l'échelle commune : unité = 20 px, 64 rangs (ligne de base au rang 44), colonne par colonne.
     var word: [Float] = []
     var wordCols = 0
+    /// Cadre de la ligne lu par Vision (un peu élargi), origine en haut à gauche : borne l'affichage des lettres quand deux lignes se chevauchent.
+    var band = CGRect.null
 }
 
 extension FMLine {
     /// Même ligne avec un autre texte : permis si le nombre de lettres est le même, ou pour une écriture liée (comparée en mot entier).
-    func retexted(_ t: String) -> FMLine? {
+    /// `force` : le texte fait foi (saisi à la main ou lu par l'IA) ; si le nombre de lettres change, la ligne est comparée en mot entier.
+    func retexted(_ t: String, force: Bool = false) -> FMLine? {
         let new = t.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !new.isEmpty else { return nil }
         let a = Array(text.filter { !$0.isWhitespace }), b = Array(new.filter { !$0.isWhitespace })
-        guard connected || a.count == b.count else { return nil }
+        guard connected || force || a.count == b.count else { return nil }
         var gl = glyphs
         if a.count == b.count {
             for i in gl.indices where b.indices.contains(gl[i].li) {
@@ -208,8 +211,15 @@ extension FMLine {
             }
         }
         var l = FMLine(text: new, glyphs: gl, unit: unit, capMode: capMode, baseStart: baseStart, baseDir: baseDir, darkOnLight: darkOnLight, box: box)
-        l.connected = connected; l.word = word; l.wordCols = wordCols
+        l.connected = connected || a.count != b.count; l.word = word; l.wordCols = wordCols; l.band = band
         return l
+    }
+
+    /// Boîte d'une lettre pour l'affichage : rognée à la bande de la ligne (sinon l'encre de la ligne voisine l'étire).
+    func displayRect(_ g: FMGlyph) -> CGRect {
+        guard !band.isNull else { return g.rect }
+        let r = g.rect.intersection(band)
+        return r.isNull || r.width < 2 || r.height < 2 ? g.rect : r
     }
 
     /// Même ligne, géométrie ramenée à une autre échelle d'image.
@@ -217,7 +227,7 @@ extension FMLine {
         func r(_ x: CGRect) -> CGRect { CGRect(x: x.minX * f, y: x.minY * f, width: x.width * f, height: x.height * f) }
         var l = FMLine(text: text, glyphs: glyphs.map { FMGlyph(char: $0.char, slot: $0.slot, rect: r($0.rect), coefs: $0.coefs, metrics: $0.metrics, li: $0.li) },
                        unit: unit * f, capMode: capMode, baseStart: CGPoint(x: baseStart.x * f, y: baseStart.y * f), baseDir: baseDir, darkOnLight: darkOnLight, box: r(box))
-        l.connected = connected; l.word = word; l.wordCols = wordCols
+        l.connected = connected; l.word = word; l.wordCols = wordCols; l.band = band.isNull ? band : r(band)
         return l
     }
 }
@@ -683,10 +693,15 @@ enum FMReader {
             wordImg = img; wcols = cols
         }
         let connectedLine = grouped.count * 10 < letters.count * 7
-        return FMLine(text: text, glyphs: glyphs, unit: U / s, capMode: capMode,
+        let tr = CGPoint(x: br.x + tl.x - bl.x, y: br.y + tl.y - bl.y)
+        let qx = [bl.x, br.x, tl.x, tr.x], qy = [bl.y, br.y, tl.y, tr.y].map { CGFloat(img.height) - $0 }
+        let bandRect = CGRect(x: qx.min()!, y: qy.min()!, width: qx.max()! - qx.min()!, height: qy.max()! - qy.min()!).insetBy(dx: -0.15 * Hh, dy: -0.15 * Hh)
+        var line = FMLine(text: text, glyphs: glyphs, unit: U / s, capMode: capMode,
                       baseStart: CGPoint(x: b0.x, y: CGFloat(img.height) - b0.y), baseDir: dir, darkOnLight: darkText,
                       box: CGRect(x: allX.min()!, y: allY.min()!, width: allX.max()! - allX.min()!, height: allY.max()! - allY.min()!),
                       connected: connectedLine, word: wordImg, wordCols: wcols)
+        line.band = bandRect
+        return line
     }
 }
 

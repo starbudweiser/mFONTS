@@ -13,6 +13,12 @@ struct FMSuggestion: Identifiable, Sendable, Hashable {
     let note: String
 }
 
+/// Réponse de l'IA : le texte de chaque ligne (de haut en bas) et les polices proposées.
+struct FMAnswer: Sendable {
+    var lines: [String]
+    var fonts: [FMSuggestion]
+}
+
 enum FMProvider: String, CaseIterable, Sendable {
     case claude, gemini, ollama
     var account: String { self == .gemini ? "gemini" : "api" }
@@ -82,7 +88,7 @@ enum FMAI {
     }
 
     /// Demande les polices les plus probables pour une image de texte (PNG, 1 600 px au plus).
-    static func suggest(_ image: CGImage) async throws -> [FMSuggestion] {
+    static func suggest(_ image: CGImage) async throws -> FMAnswer {
         guard let png = pngData(image, maxSide: 1600) else { throw Failure.unreadable }
         switch provider {
         case .gemini: return try await viaGemini(png: png)
@@ -118,22 +124,30 @@ enum FMAI {
         if obj["stop_reason"] as? String == "refusal" { throw Failure.refused }
         let text = (obj["content"] as? [[String: Any]] ?? []).filter { $0["type"] as? String == "text" }.compactMap { $0["text"] as? String }.joined()
         guard let jd = text.data(using: .utf8), let j = try? JSONSerialization.jsonObject(with: jd) as? [String: Any],
-              let fonts = j["fonts"] as? [[String: Any]] else { throw Failure.unreadable }
-        return parse(fonts)
+              let a = answer(j) else { throw Failure.unreadable }
+        return a
     }
 
     private static let schema: [String: Any] = [
-        "type": "object", "additionalProperties": false, "required": ["fonts"],
-        "properties": ["fonts": ["type": "array", "items": [
+        "type": "object", "additionalProperties": false, "required": ["lines", "fonts"],
+        "properties": ["lines": ["type": "array", "items": ["type": "string"]], "fonts": ["type": "array", "items": [
             "type": "object", "additionalProperties": false, "required": ["name", "confidence", "category", "note"],
             "properties": ["name": ["type": "string"], "confidence": ["type": "integer"],
                            "category": ["type": "string", "enum": ["serif", "sans", "script", "mono", "display"]],
                            "note": ["type": "string"]]]]]]
     private static let prompt = """
-        Identify the typeface used for the text in this image. Give up to 6 candidate font families, most likely first, \
+        This image shows one or more lines of text in a single typeface. First, in lines, transcribe every line exactly as written, top to bottom, \
+        one string per line, keeping capitals, accents and punctuation; for a script or handwriting typeface, read it letter by letter. \
+        Then identify the typeface. Give up to 6 candidate font families, most likely first, \
         commercial fonts included, using the family name exactly as foundries publish it (for example "ITC Avant Garde Gothic", "Futura PT"). \
         confidence is 0 to 100. note is one short phrase, in French, naming the visual clue (terminals, contrast, a distinctive letter).
         """
+
+    private static func answer(_ j: [String: Any]) -> FMAnswer? {
+        guard let fonts = j["fonts"] as? [[String: Any]] else { return nil }
+        let lines = (j["lines"] as? [Any] ?? []).compactMap { $0 as? String }.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+        return FMAnswer(lines: lines, fonts: parse(fonts))
+    }
 
     private static func parse(_ fonts: [[String: Any]]) -> [FMSuggestion] {
         fonts.compactMap { f in
@@ -143,9 +157,9 @@ enum FMAI {
     }
 
     /// Gemini (niveau gratuit de Google AI Studio). La clé part dans un en-tête, jamais dans l'adresse.
-    private static func viaGemini(png: Data) async throws -> [FMSuggestion] {
+    private static func viaGemini(png: Data) async throws -> FMAnswer {
         guard let k = key("gemini") else { throw Failure.noKey }
-        let gschema: [String: Any] = ["type": "OBJECT", "required": ["fonts"], "properties": ["fonts": ["type": "ARRAY", "items": [
+        let gschema: [String: Any] = ["type": "OBJECT", "required": ["lines", "fonts"], "properties": ["lines": ["type": "ARRAY", "items": ["type": "STRING"]], "fonts": ["type": "ARRAY", "items": [
             "type": "OBJECT", "required": ["name", "confidence", "category", "note"],
             "properties": ["name": ["type": "STRING"], "confidence": ["type": "INTEGER"], "category": ["type": "STRING"], "note": ["type": "STRING"]]]]]]
         let body: [String: Any] = [
@@ -166,19 +180,19 @@ enum FMAI {
         let parts = (((obj["candidates"] as? [[String: Any]])?.first?["content"] as? [String: Any])?["parts"] as? [[String: Any]]) ?? []
         let text = parts.compactMap { $0["text"] as? String }.joined()
         guard let jd = text.data(using: .utf8), let j = try? JSONSerialization.jsonObject(with: jd) as? [String: Any],
-              let fonts = j["fonts"] as? [[String: Any]] else { throw Failure.unreadable }
-        return parse(fonts)
+              let a = answer(j) else { throw Failure.unreadable }
+        return a
     }
 
     /// Ollama sur ce Mac : gratuit, rien ne quitte l'ordinateur. Prend le premier modèle capable de lire une image.
-    private static func viaOllama(png: Data) async throws -> [FMSuggestion] {
+    private static func viaOllama(png: Data) async throws -> FMAnswer {
         let base = "http://127.0.0.1:11434"
         var tags = URLRequest(url: URL(string: base + "/api/tags")!); tags.timeoutInterval = 2
         guard let (td, tr) = try? await URLSession.shared.data(for: tags), (tr as? HTTPURLResponse)?.statusCode == 200,
               let names = ((try? JSONSerialization.jsonObject(with: td)) as? [String: Any])?["models"] as? [[String: Any]] else { throw Failure.ollama }
         let vision = ["vision", "llava", "minicpm-v", "qwen2.5vl", "qwen3-vl", "gemma3", "moondream", "bakllava", "granite3.2-vision", "mistral-small3"]
         guard let model = names.compactMap({ $0["name"] as? String }).first(where: { n in vision.contains { n.lowercased().contains($0) } }) else { throw Failure.ollama }
-        let fschema: [String: Any] = ["type": "object", "required": ["fonts"], "properties": ["fonts": ["type": "array", "items": [
+        let fschema: [String: Any] = ["type": "object", "required": ["lines", "fonts"], "properties": ["lines": ["type": "array", "items": ["type": "string"]], "fonts": ["type": "array", "items": [
             "type": "object", "required": ["name", "confidence", "category", "note"],
             "properties": ["name": ["type": "string"], "confidence": ["type": "integer"], "category": ["type": "string"], "note": ["type": "string"]]]]]]
         let body: [String: Any] = ["model": model, "stream": false, "format": fschema, "options": ["temperature": 0],
@@ -190,12 +204,12 @@ enum FMAI {
         guard let (data, resp) = try? await URLSession.shared.data(for: req), (resp as? HTTPURLResponse)?.statusCode == 200 else { throw Failure.ollama }
         let text = (((try? JSONSerialization.jsonObject(with: data)) as? [String: Any])?["message"] as? [String: Any])?["content"] as? String ?? ""
         guard let jd = text.data(using: .utf8), let j = try? JSONSerialization.jsonObject(with: jd) as? [String: Any],
-              let fonts = j["fonts"] as? [[String: Any]] else { throw Failure.unreadable }
-        return parse(fonts)
+              let a = answer(j) else { throw Failure.unreadable }
+        return a
     }
 
     /// Sans clé API : Claude Code (`claude -p`) lit l'image dans un dossier temporaire, avec le seul outil Read, sans réglages ni serveurs de l'utilisateur.
-    private static func viaCLI(_ cli: String, png: Data) async throws -> [FMSuggestion] {
+    private static func viaCLI(_ cli: String, png: Data) async throws -> FMAnswer {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("mfonts-ai-" + UUID().uuidString)
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: dir) }
@@ -224,9 +238,9 @@ enum FMAI {
             }
         }
         guard let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any], obj["is_error"] as? Bool != true else { throw Failure.cli }
-        if let j = obj["structured_output"] as? [String: Any], let fonts = j["fonts"] as? [[String: Any]] { return parse(fonts) }
+        if let j = obj["structured_output"] as? [String: Any], let a = answer(j) { return a }
         if let t = obj["result"] as? String, let jd = t.data(using: .utf8), let j = try? JSONSerialization.jsonObject(with: jd) as? [String: Any],
-           let fonts = j["fonts"] as? [[String: Any]] { return parse(fonts) }
+           let a = answer(j) { return a }
         throw Failure.unreadable
     }
 

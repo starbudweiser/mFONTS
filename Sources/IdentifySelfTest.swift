@@ -34,6 +34,28 @@ enum IdentifySelfTest {
     /// Affiche ce que le moteur lit dans une image (mise au point de la lecture).
     static func readImage(_ url: URL) {
         guard let src = CGImageSourceCreateWithURL(url as CFURL, nil), let img = CGImageSourceCreateImageAtIndex(src, 0, nil) else { print("image illisible"); return }
+        if let pv = ProcessInfo.processInfo.environment["FM_FLOW"], let p = FMProvider(rawValue: pv) {
+            // Parcours complet de l'appli : lecture, classement, transcription par l'IA, nouveau classement.
+            FMAI.provider = p
+            let m = IdentifyModel.shared
+            m.aiOn = true
+            m.load(img, remember: false)
+            let end = Date().addingTimeInterval(240)
+            func wait(_ c: () -> Bool) { while !c() && Date() < end { RunLoop.main.run(until: Date().addingTimeInterval(0.1)) } }
+            wait { m.phase == .done }
+            print("avant l'IA :", m.lines.map(\.text), "→", m.hits.prefix(4).map(\.face.name))
+            wait { m.aiState == .done || { if case .failed = m.aiState { return true }; return false }() }
+            RunLoop.main.run(until: Date().addingTimeInterval(8))
+            print("après l'IA :", m.lines.map(\.text), "→", m.hits.prefix(6).map { String(format: "%.2f %@", $0.distance, $0.face.name) })
+            print("IA :", m.ai.prefix(4).map { "\($0.confidence) % \($0.name)" }, m.aiState)
+            print("catégorie IA :", m.aiCategory ?? "nil", m.ai.map(\.category), "classes :", m.hits.prefix(8).map { "\($0.face.name)=\($0.face.scriptKind)" })
+            for (i, l) in m.lines.enumerated() { print("ligne \(i + 1)", Int(l.band.minY), "–", Int(l.band.maxY), "liée", l.connected, "lettres", l.glyphs.map { "\($0.char)\(Int(l.displayRect($0).height))" }.joined(separator: " ")) }
+            if let out = ProcessInfo.processInfo.environment["FM_SHOT"] {
+                _ = NSApplication.shared; NSApp.appearance = NSAppearance(named: .darkAqua)
+                shot(URL(fileURLWithPath: out), .dark)
+            }
+            return
+        }
         let t0 = Date()
         let ls = FMReader.read(img)
         print("image \(img.width)×\(img.height) · \(ls.count) ligne(s) · \(Int(Date().timeIntervalSince(t0) * 1000)) ms")
@@ -52,12 +74,12 @@ enum IdentifySelfTest {
         }
         if let pv = ProcessInfo.processInfo.environment["FM_AI"], let p = FMProvider(rawValue: pv) {
             FMAI.provider = p
-            var res: Result<[FMSuggestion], Error>?
+            var res: Result<FMAnswer, Error>?
             Task { do { res = .success(try await FMAI.suggest(img)) } catch { res = .failure(error) } }
             let t = Date()
             while res == nil && Date().timeIntervalSince(t) < 150 { RunLoop.main.run(until: Date().addingTimeInterval(0.1)) }
             switch res {
-            case .success(let r): print("  IA \(pv) (\(Int(Date().timeIntervalSince(t))) s) :"); for x in r { print("    \(x.confidence) % \(x.name) · \(x.note)") }
+            case .success(let r): print("  IA \(pv) (\(Int(Date().timeIntervalSince(t))) s) : lignes \(r.lines)"); for x in r.fonts { print("    \(x.confidence) % \(x.name) · \(x.note)") }
             case .failure(let e): print("  IA \(pv) : \(e.localizedDescription)")
             case nil: print("  IA \(pv) : délai dépassé")
             }

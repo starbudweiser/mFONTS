@@ -45,6 +45,11 @@ final class IdentifyModel: ObservableObject {
     @Published var lines: [FMLine] = []
     @Published var lineIndex = 0 { didSet { if oldValue != lineIndex { rerank() } } }
     @Published var hits: [FMHit] = []
+    /// Classement avant filtre par catégorie.
+    private var rawHits: [FMHit] = []
+    /// Catégorie votée par l'IA (pondérée par sa confiance) quand elle est nette, sinon nil.
+    @Published var aiCategory: String?
+    @Published var catFilter = true { didSet { mergeAI() } }
     @Published var compared = 0
     @Published var elapsed = 0.0
     @Published var selected: String?
@@ -89,7 +94,7 @@ final class IdentifyModel: ObservableObject {
         FMIndex.shared.prepare()
         Task.detached(priority: .userInitiated) {
             let t0 = Date()
-            let ls = FMReader.read(img).sorted { $0.glyphs.count > $1.glyphs.count }
+            let ls = FMReader.read(img).sorted { Self.top($0) < Self.top($1) }
             let colors = Self.colors(img, ls.first)
             await MainActor.run {
                 guard my == self.job else { return }
@@ -104,6 +109,9 @@ final class IdentifyModel: ObservableObject {
             }
         }
     }
+
+    /// Ordre de lecture : de haut en bas, d'après le cadre de Vision (les boîtes de lettres se chevauchent quand deux lignes se touchent).
+    nonisolated static func top(_ l: FMLine) -> CGFloat { l.band.isNull ? l.box.midY : l.band.midY }
 
     func reset() { job += 1; phase = .empty; image = nil; lines = []; hits = []; ai = []; aiState = .idle }
 
@@ -177,13 +185,14 @@ final class IdentifyModel: ObservableObject {
     func rerank(started: Date = Date()) {
         guard let l = effectiveLine else { hits = []; return }
         let src = sources
+        let others = lines.indices.filter { $0 != lineIndex }.map { lines[$0] }
         let my = job
         phase = hits.isEmpty ? .ranking : phase
         Task.detached(priority: .userInitiated) {
-            let r = FMIndex.shared.rank(l, sources: src)
+            let r = FMIndex.shared.rank(l, with: others, sources: src)
             await MainActor.run {
                 guard my == self.job else { return }
-                self.hits = r.hits; self.compared = r.compared
+                self.rawHits = r.hits; self.hits = r.hits; self.compared = r.compared
                 self.elapsed = Date().timeIntervalSince(started)
                 if !r.hits.contains(where: { $0.id == self.selected }) { self.selected = r.hits.first?.id }
                 self.phase = .done
@@ -195,7 +204,7 @@ final class IdentifyModel: ObservableObject {
     /// Remplace le texte lu de la ligne (écriture mal lue). Refusé si le nombre de lettres change sur une ligne non liée.
     @discardableResult
     func setText(_ t: String) -> Bool {
-        guard let l = line, let f = l.retexted(t) else { return false }
+        guard let l = line, let f = l.retexted(t, force: true) else { return false }
         guard f.text != l.text else { return true }
         lines[lineIndex] = f
         if preview == l.text { preview = f.text }
@@ -213,7 +222,7 @@ final class IdentifyModel: ObservableObject {
         var it = letters.makeIterator(), out = ""
         for c in l.text { out.append(c.isWhitespace ? c : (it.next() ?? c)) }
         let fixed = FMLine(text: out, glyphs: l.glyphs, unit: l.unit, capMode: l.capMode, baseStart: l.baseStart, baseDir: l.baseDir, darkOnLight: l.darkOnLight, box: l.box)
-        var f2 = fixed; f2.connected = l.connected; f2.word = l.word; f2.wordCols = l.wordCols
+        var f2 = fixed; f2.connected = l.connected; f2.word = l.word; f2.wordCols = l.wordCols; f2.band = l.band
         lines[lineIndex] = f2
         if preview == l.text { preview = out }
         rerank()
@@ -224,26 +233,72 @@ final class IdentifyModel: ObservableObject {
     // MARK: avis de l'IA
 
     func askAI() {
-        guard aiOn, let img = image, let l = line, aiState != .loading else { return }
+        guard aiOn, let img = image, aiState != .loading else { return }
         aiState = .loading
-        let crop = Self.cropLine(img, l) ?? img
+        let my = job
         Task {
             do {
-                let s = try await FMAI.suggest(crop)
-                self.ai = s; self.aiState = .done; self.mergeAI()
+                let a = try await FMAI.suggest(img)
+                guard my == self.job else { return }
+                self.ai = a.fonts; self.aiState = .done
+                self.applyTranscription(a.lines)
+                self.mergeAI()
             } catch { self.aiState = .failed(error.localizedDescription) }
         }
     }
 
+    /// L'IA lit mieux les écritures que Vision : son texte remplace celui d'une ligne quand il en reste proche
+    /// (une lecture sans rapport est ignorée) et que le nombre de lignes concorde.
+    private func applyTranscription(_ t: [String]) {
+        guard t.count == lines.count else { return }
+        var changed = false
+        for i in lines.indices {
+            let old = lines[i].text, new = t[i]
+            guard !new.isEmpty, new != old, Self.edits(old, new) <= max(3, old.count / 3), let f = lines[i].retexted(new, force: true) else { continue }
+            lines[i] = f; changed = true
+            if i == lineIndex, preview == old { preview = new }
+        }
+        if changed { rerank() }
+    }
+
+    /// Distance d'édition (Levenshtein) entre deux textes.
+    nonisolated static func edits(_ a: String, _ b: String) -> Int {
+        let x = Array(a), y = Array(b)
+        if x.isEmpty { return y.count }
+        if y.isEmpty { return x.count }
+        var prev = Array(0...y.count)
+        for i in 1...x.count {
+            var cur = [i] + [Int](repeating: 0, count: y.count)
+            for j in 1...y.count { cur[j] = min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (x[i - 1] == y[j - 1] ? 0 : 1)) }
+            prev = cur
+        }
+        return prev[y.count]
+    }
+
     /// Les polices proposées par l'IA que l'on possède sont vérifiées par le moteur et remontées si elles collent.
     private func mergeAI() {
+        var w: [String: Int] = [:]
+        for s in ai where !s.category.isEmpty { w[s.category, default: 0] += max(1, s.confidence) }
+        let total = w.values.reduce(0, +)
+        if let top = w.max(by: { $0.value < $1.value }), total > 0, Double(top.value) / Double(total) >= 0.6 { aiCategory = top.key } else { aiCategory = nil }
+        hits = rawHits
         guard !ai.isEmpty, let l = effectiveLine else { return }
         var extra: [FMHit] = []
         for s in ai { for f in FMIndex.shared.faces(named: s.name).prefix(4) where sources.contains(f.src) && !hits.contains(where: { $0.face.ps == f.ps }) {
             if let h = FMIndex.shared.check(l, face: f) { extra.append(h) }
         } }
-        guard !extra.isEmpty else { return }
-        hits = (hits + extra).sorted { $0.distance < $1.distance }
+        if !extra.isEmpty { hits = (hits + extra).sorted { $0.distance < $1.distance } }
+        // Écriture manuscrite : une police d'une autre classe connue est rétrogradée, une police sans classe l'est un peu.
+        if catFilter, aiCategory == "script" {
+            let tau = FMIndex.shared.tau(for: l)
+            hits = hits.enumerated().map { i, h in
+                guard i < 150 else { return h }
+                let k = h.face.scriptKind
+                let f: Float = k > 0 ? 1 : (k < 0 ? 1.6 : 1.25)
+                return f == 1 ? h : FMHit(face: h.face, distance: h.distance * f, similarity: Int((100 * exp(-h.distance * f / tau)).rounded()), perGlyph: h.perGlyph)
+            }.sorted { $0.distance < $1.distance }
+        }
+        if !hits.contains(where: { $0.id == selected }) { selected = hits.first?.id }
     }
 
     func inLibrary(_ s: FMSuggestion) -> Bool { !FMIndex.shared.faces(named: s.name).isEmpty }
@@ -583,9 +638,15 @@ private struct LeftColumn: View {
             if let l = m.line {
                 Label11(t: L.t("idf.text"))
                 ReadTextField(text: l.text).id(String(m.lineIndex) + l.text)
-                Label11(t: L.t("idf.letters", l.glyphs.count))
-                if l.connected { Text(L.t("idf.connected")).font(.system(size: 12)).foregroundStyle(Theme.t2).padding(.bottom, 6) }
-                LettersStrip(line: l)
+                if l.connected {
+                    // Écriture liée : pas de cases par lettre (la découpe y est fausse), la zone réellement comparée.
+                    Label11(t: L.t("idf.zone"))
+                    Text(L.t("idf.connected")).font(.system(size: 12)).foregroundStyle(Theme.t2).padding(.bottom, 6)
+                    ZoneStrip(line: l)
+                } else {
+                    Label11(t: L.t("idf.letters", l.glyphs.count))
+                    LettersStrip(line: l)
+                }
             }
             Label11(t: L.t("idf.sources"))
             FlowLayout(spacing: 6) {
@@ -605,6 +666,9 @@ private struct LeftColumn: View {
                             label: { chipLabel(L.t("idf.ai.p." + p.rawValue), on: provider == p) }.buttonStyle(.plain)
                     }
                 }.padding(.top, 8)
+                if m.aiCategory == "script" {
+                    Button { m.catFilter.toggle() } label: { chipLabel(L.t("idf.ai.filter"), on: m.catFilter) }.buttonStyle(.plain).padding(.top, 6)
+                }
                 if !FMAI.ready {
                     HStack(spacing: 6) {
                         SecureField(L.t(provider == .gemini ? "idf.ai.gemkey" : "idf.ai.key"), text: $keyDraft).textFieldStyle(.plain).padding(.horizontal, 10).padding(.vertical, 6).background(Theme.ctl, in: RoundedRectangle(cornerRadius: Theme.r))
@@ -646,15 +710,35 @@ private struct PhotoBoxes: View {
             .overlay {
                 GeometryReader { g in
                     let k = g.size.width / CGFloat(img.width)
+                    if let l = m.line, l.connected, !l.band.isNull {
+                        // Écriture liée : un seul cadre, celui de la ligne comparée.
+                        Rectangle().strokeBorder(Color(red: 0.36, green: 0.75, blue: 0.94), lineWidth: 1.5)
+                            .frame(width: l.band.width * k, height: l.band.height * k)
+                            .position(x: l.band.midX * k, y: l.band.midY * k)
+                    } else {
                     ForEach(Array((m.line?.glyphs ?? []).enumerated()), id: \.offset) { i, gl in
+                        let r = m.line?.displayRect(gl) ?? gl.rect
                         Rectangle().strokeBorder(m.excluded.contains(i) ? Theme.t2 : Color(red: 0.36, green: 0.75, blue: 0.94), lineWidth: 1.5)
-                            .frame(width: max(2, gl.rect.width * k), height: max(2, gl.rect.height * k))
-                            .position(x: gl.rect.midX * k, y: gl.rect.midY * k)
+                            .frame(width: max(2, r.width * k), height: max(2, r.height * k))
+                            .position(x: r.midX * k, y: r.midY * k)
+                    }
                     }
                 }
             }
             .frame(maxHeight: 240)
             .clipShape(RoundedRectangle(cornerRadius: 10))
+    }
+}
+
+/// La ligne telle que le moteur la compare, rognée à son cadre.
+private struct ZoneStrip: View {
+    let line: FMLine
+    @ObservedObject var m = IdentifyModel.shared
+    var body: some View {
+        if let img = m.image, !line.band.isNull,
+           let c = FMDraw.crop(img, line.band.intersection(CGRect(x: 0, y: 0, width: img.width, height: img.height)), pad: 0) {
+            Image(nsImage: c).resizable().aspectRatio(contentMode: .fit).frame(maxWidth: .infinity, maxHeight: 84).clipShape(RoundedRectangle(cornerRadius: 6))
+        }
     }
 }
 
@@ -667,7 +751,7 @@ private struct LettersStrip: View {
         FlowLayout(spacing: 4) {
             ForEach(Array(line.glyphs.enumerated()), id: \.offset) { i, g in
                 VStack(spacing: 2) {
-                    if let img = m.image, let c = FMDraw.crop(img, g.rect) { Image(nsImage: c).resizable().aspectRatio(contentMode: .fit).frame(width: 27, height: 27).clipShape(RoundedRectangle(cornerRadius: 4)) }
+                    if let img = m.image, let c = FMDraw.crop(img, line.displayRect(g)) { Image(nsImage: c).resizable().aspectRatio(contentMode: .fit).frame(width: 29, height: 44).clipShape(RoundedRectangle(cornerRadius: 4)) }
                     Text(String(g.char)).font(.system(size: 12, weight: .semibold)).foregroundStyle(m.excluded.contains(i) ? Theme.t2 : Theme.text).strikethrough(m.excluded.contains(i))
                 }
                 .frame(width: 33).padding(.vertical, 4)

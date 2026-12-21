@@ -18,6 +18,26 @@ struct FMFace: Sendable, Hashable {
     let ref: String
 }
 
+extension FMFace {
+    /// 1 : écriture manuscrite · -1 : autre catégorie connue · 0 : inconnue. Lu dans la classe de la police, sinon dans son nom.
+    @MainActor static var kindCache: [String: Int] = [:]
+    @MainActor var scriptKind: Int {
+        if let k = Self.kindCache[key] { return k }
+        var k = 0
+        let n = (name + " " + family + " " + ps).lowercased()
+        if ["script", "hand", "brush", "signature", "calligraph", "cursive", "zapfino", "snell", "savoye", "vibes", "allura", "pacifico", "lobster"].contains(where: n.contains) { k = 1 }
+        else if ["sans", "serif", "condensed", "narrow", "gothic", "mono", "courier", "grotesk", "slab", "rounded", "didot", "bodoni", "garamond", "times"].contains(where: n.contains) { k = -1 }
+        else if src != "gf", let ds = CTFontManagerCreateFontDescriptorsFromURL(URL(fileURLWithPath: loc) as CFURL) as? [CTFontDescriptor], let d = ds.first {
+            let t = (CTFontDescriptorCopyAttribute(d, kCTFontTraitsAttribute) as? [String: Any])?[kCTFontSymbolicTrait as String] as? UInt32 ?? 0
+            let cls = t & CTFontSymbolicTraits.classMaskTrait.rawValue
+            if cls == CTFontStylisticClass.scriptsClass.rawValue { k = 1 }
+            else if cls != 0 { k = -1 }
+        }
+        Self.kindCache[key] = k
+        return k
+    }
+}
+
 struct FMHit: Identifiable, Sendable {
     var id: String { face.key }
     let face: FMFace
@@ -247,6 +267,7 @@ final class FMIndex: ObservableObject, @unchecked Sendable {
     // MARK: recherche
 
     static let tauLetters: Float = 0.02, tauWord: Float = 0.8
+    func tau(for l: FMLine) -> Float { l.connected && l.wordCols > 0 ? Self.tauWord : Self.tauLetters }
 
     /// Classe les polices pour une ligne lue. `sources` : lib, sys, gf.
     func rank(_ line: FMLine, sources: Set<String>, limit: Int = 40) -> (hits: [FMHit], compared: Int) {
@@ -292,6 +313,30 @@ final class FMIndex: ObservableObject, @unchecked Sendable {
             if out.count >= limit { break }
         }
         return (out, useWord ? idx.filter { fs[$0].src != "gf" }.count : idx.count)
+    }
+
+    /// Plusieurs lignes d'une même image sont dans la même police : la première ligne est la ligne affichée, les autres
+    /// (comparées de la même façon) affinent le classement. Écart moyen pondéré par le nombre de lettres ; une police absente
+    /// du classement d'une ligne y prend le pire écart de cette ligne.
+    func rank(_ line: FMLine, with others: [FMLine], sources: Set<String>, limit: Int = 40) -> (hits: [FMHit], compared: Int) {
+        let first = rank(line, sources: sources, limit: 5000)
+        func word(_ l: FMLine) -> Bool { l.connected && l.wordCols > 0 }
+        let same = others.filter { word($0) == word(line) }
+        guard !same.isEmpty else { return (Array(first.hits.prefix(limit)), first.compared) }
+        func weight(_ l: FMLine) -> Float { Float(max(1, l.text.filter { !$0.isWhitespace }.count)) }
+        let more = same.map { l -> (w: Float, d: [String: Float], worst: Float) in
+            let r = rank(l, sources: sources, limit: 5000).hits
+            var d: [String: Float] = [:]
+            for h in r where d[h.face.ps] == nil { d[h.face.ps] = h.distance }
+            return (weight(l), d, r.last?.distance ?? 1)
+        }
+        let tau = word(line) ? Self.tauWord : Self.tauLetters
+        let w0 = weight(line), total = w0 + more.reduce(0) { $0 + $1.w }
+        let out = first.hits.map { h -> FMHit in
+            let d = (w0 * h.distance + more.reduce(0) { $0 + $1.w * ($1.d[h.face.ps] ?? $1.worst) }) / total
+            return FMHit(face: h.face, distance: d, similarity: Int((100 * exp(-d / tau)).rounded()), perGlyph: h.perGlyph)
+        }.sorted { $0.distance < $1.distance }
+        return (Array(out.prefix(limit)), first.compared)
     }
 
     /// Faces connues pour un nom (avis de l'IA) : correspondance sur le nom compact de la famille.

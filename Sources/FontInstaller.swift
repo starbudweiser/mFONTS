@@ -91,6 +91,7 @@ final class Downloads: ObservableObject {
         let ext = (suggestedName as NSString).pathExtension.lowercased()
         let isZip = ext == "zip" || ((try? Data(contentsOf: file, options: .mappedIfSafe).prefix(4)) == Data([0x50, 0x4B, 0x03, 0x04]))
         if isZip {
+            guard let size = SafeFiles.uncompressedBytes(file), size <= 2_000_000_000 else { throw URLError(.cannotDecodeContentData) }
             let p = Process(); p.executableURL = URL(fileURLWithPath: "/usr/bin/unzip")
             p.arguments = ["-o", "-q", file.path, "-d", work.path]
             p.standardOutput = FileHandle.nullDevice; p.standardError = FileHandle.nullDevice
@@ -114,11 +115,7 @@ final class Downloads: ObservableObject {
     }
 
     /// Signature d'un vrai fichier de police (TrueType, OpenType, collection) : jamais un autre contenu renommé.
-    nonisolated private static func isFontFile(_ u: URL) -> Bool {
-        guard let h = try? FileHandle(forReadingFrom: u), let d = try? h.read(upToCount: 4) else { return false }
-        try? h.close()
-        return d == Data([0, 1, 0, 0]) || d == Data("OTTO".utf8) || d == Data("true".utf8) || d == Data("ttcf".utf8)
-    }
+    nonisolated private static func isFontFile(_ u: URL) -> Bool { SafeFiles.isFont(u) }
 }
 
 extension DownloadItem.State {

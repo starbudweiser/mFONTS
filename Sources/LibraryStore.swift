@@ -320,6 +320,8 @@ extension Catalog {
         let unpacked: (URL, URL?, [URL])? = await Task.detached(priority: .userInitiated) {
             let fm = FileManager.default
             let work = fm.temporaryDirectory.appendingPathComponent("mfonts-import-" + UUID().uuidString)
+            // Archive piégée : on refuse avant d'extraire si elle décompresse en plus de 4 Go ou si elle est illisible.
+            guard let size = SafeFiles.uncompressedBytes(zip), size <= 4_000_000_000 else { return nil }
             guard (try? fm.createDirectory(at: work, withIntermediateDirectories: true)) != nil,
                   LibraryStore.run("/usr/bin/ditto", ["-x", "-k", zip.path, work.path]) else { try? fm.removeItem(at: work); return nil }
             let rootPath = work.resolvingSymlinksInPath().path
@@ -334,7 +336,8 @@ extension Catalog {
         }.value
         guard let (work, manifestURL, files) = unpacked else { lastError = L.t("lib.import.failed"); return 0 }
         defer { try? FileManager.default.removeItem(at: work) }
-        guard let manifestURL, let data = try? Data(contentsOf: manifestURL),
+        guard let manifestURL, ((try? manifestURL.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0) <= SafeFiles.maxManifest,
+              let data = try? Data(contentsOf: manifestURL),
               let m = try? JSONDecoder().decode(LibraryStore.Manifest.self, from: data), m.format == "mfonts-library" else {
             return files.isEmpty ? 0 : addFiles(files, library: fallback)
         }
@@ -343,7 +346,7 @@ extension Catalog {
         let id = createLibrary(name)
         let rec = libs.first { $0.id == id } ?? LibRec(id: id, name: name, color: "#2C9ED6")
         let dir = manifestURL.deletingLastPathComponent()
-        let listed = Set(m.fonts.map(\.file))
+        let listed = Set(m.fonts.prefix(20_000).map(\.file))
         let mine = files.filter { $0.deletingLastPathComponent().standardizedFileURL == dir.standardizedFileURL && listed.contains($0.lastPathComponent) }
         let count = addFiles(mine.isEmpty ? files : mine, library: rec)
         // Favoris, collections et étiquettes, retrouvés par nom PostScript.
@@ -351,7 +354,7 @@ extension Catalog {
         var collID: [String: String] = Dictionary(collections.map { ($0.name.lowercased(), $0.id) }, uniquingKeysWith: { a, _ in a })
         var tagID: [String: String] = Dictionary(tags.map { ($0.name.lowercased(), $0.id) }, uniquingKeysWith: { a, _ in a })
         try? db.transaction {
-            for e in m.fonts {
+            for e in m.fonts.prefix(20_000) {
                 guard let f = byPS[e.ps] else { continue }
                 if e.starred { try? db.exec("UPDATE font SET starred=1 WHERE id=?", [f.id]) }
                 for c in e.collections.prefix(50) {

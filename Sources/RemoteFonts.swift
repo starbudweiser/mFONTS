@@ -118,6 +118,7 @@ final class RemoteCatalog: ObservableObject {
 @MainActor
 enum RemotePreview {
     private static var cache: [String: CTFontDescriptor] = [:]
+    private static var order: [String] = []
     private static var failed: Set<String> = []
     private static var inflight = 0
 
@@ -132,8 +133,10 @@ enum RemotePreview {
             guard let (tmp, r) = try? await URLSession.shared.download(from: url), (r as? HTTPURLResponse)?.statusCode == 200,
                   (try? FileManager.default.moveItem(at: tmp, to: file)) != nil else { failed.insert(f.id); return nil }
         }
-        guard let ds = CTFontManagerCreateFontDescriptorsFromURL(file as CFURL) as? [CTFontDescriptor], let d = ds.first else { failed.insert(f.id); return nil }
+        guard SafeFiles.isFont(file), let ds = CTFontManagerCreateFontDescriptorsFromURL(file as CFURL) as? [CTFontDescriptor], let d = ds.first else { failed.insert(f.id); return nil }
         cache[f.id] = d
+        order.append(f.id)
+        if order.count > 500 { for k in order.prefix(150) { cache[k] = nil }; order.removeFirst(150) }
         return Font(CTFontCreateWithFontDescriptor(d, size, nil))
     }
 }

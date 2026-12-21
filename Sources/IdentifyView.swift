@@ -1,5 +1,6 @@
 // mFONTS — panneau « Identifier une police » : image déposée, lettres lues, polices proches (Liste, Contre-épreuve, Planche).
 import SwiftUI
+import Darwin
 import AppKit
 import CoreText
 import ImageIO
@@ -50,6 +51,15 @@ final class IdentifyModel: ObservableObject {
     /// Catégorie votée par l'IA (pondérée par sa confiance) quand elle est nette, sinon nil.
     @Published var aiCategory: String?
     @Published var catFilter = true { didSet { mergeAI() } }
+    /// Textes tels que Vision les a lus, et lignes déjà corrigées par la mémoire (l'IA n'y touche pas).
+    private var readTexts: [String] = []
+    private var memFixed = Set<Int>()
+    /// Lignes telles que lues avant la mémoire, et ce que la mémoire a appliqué à chacune (pour annuler).
+    private var rawLines: [FMLine] = []
+    private var memUsed: [Int: [FMMemory.Used]] = [:]
+    var memoryApplied: Bool { memUsed[lineIndex] != nil }
+    /// Change quand la mémoire apprend ou s'efface, pour rafraîchir ses compteurs.
+    @Published var memTick = 0
     @Published var compared = 0
     @Published var elapsed = 0.0
     @Published var selected: String?
@@ -69,7 +79,12 @@ final class IdentifyModel: ObservableObject {
     /// Couleurs de l'image (fond et encre), pour redessiner le texte dans la contre-épreuve.
     @Published var bgColor = Color.black
     @Published var inkColor = Color.white
-    private var job = 0
+    private var job = 0 { didSet { gate.set(job) } }
+    /// Travail lourd sur une file série (jamais le pool de Swift, que des lectures Vision bloquées épuiseraient), en ignorant les tâches périmées.
+    private let gate = JobGate()
+    private static let workQueue = DispatchQueue(label: "mfonts.identify.work", qos: .userInitiated)
+    /// Côté maximal d'une image analysée : au-delà, la lecture coûte du temps et de la mémoire sans rien apporter de plus.
+    nonisolated static let maxSide = 3000
 
     var line: FMLine? { lines.indices.contains(lineIndex) ? lines[lineIndex] : nil }
     var elapsedText: String { elapsed < 1 ? "\(max(1, Int(elapsed * 1000))) ms" : String(format: "%.1f s", elapsed) }
@@ -86,18 +101,29 @@ final class IdentifyModel: ObservableObject {
 
     // MARK: entrées
 
-    func load(_ img: CGImage, remember: Bool = true) {
+    func load(_ source: CGImage, remember: Bool = true) {
         job += 1
         let my = job
+        let gate = self.gate
+        let img = Self.capped(source)
         image = img; lines = []; hits = []; excluded = []; ai = []; aiState = .idle; selected = nil; lineIndex = 0; view = .list
+        readTexts = []; memFixed = []; rawLines = []; memUsed = [:]
         phase = .reading
         FMIndex.shared.prepare()
-        Task.detached(priority: .userInitiated) {
+        Self.workQueue.async {
+            guard gate.value == my else { return }
             let t0 = Date()
-            let ls = FMReader.read(img).sorted { Self.top($0) < Self.top($1) }
+            let raw = FMReader.read(img).sorted { Self.top($0) < Self.top($1) }
+            let rec = raw.map { FMMemory.shared.recall($0) }
+            let ls = rec.map(\.line)
             let colors = Self.colors(img, ls.first)
-            await MainActor.run {
+            malloc_zone_pressure_relief(nil, 0)      // rend au système la mémoire de travail de Vision et des tampons d'analyse
+            guard gate.value == my else { return }
+            DispatchQueue.main.async { MainActor.assumeIsolated {
                 guard my == self.job else { return }
+                self.readTexts = raw.map(\.text); self.rawLines = raw
+                self.memUsed = Dictionary(uniqueKeysWithValues: rec.indices.filter { rec[$0].changed }.map { ($0, rec[$0].used) })
+                self.memFixed = Set(rec.indices.filter { rec[$0].changed })
                 self.lines = ls
                 if let c = colors { self.bgColor = c.0; self.inkColor = c.1 }
                 guard let first = ls.first else { self.phase = .noText; return }
@@ -106,8 +132,19 @@ final class IdentifyModel: ObservableObject {
                 self.rerank(started: t0)
                 if remember { self.remember(img, title: first.text) }
                 if self.aiOn { self.askAI() }
-            }
+            } }
         }
+    }
+
+    /// Réduit une image trop grande (plus de `maxSide` pixels de côté).
+    nonisolated static func capped(_ img: CGImage) -> CGImage {
+        let m = max(img.width, img.height)
+        guard m > maxSide else { return img }
+        let w = max(1, img.width * maxSide / m), h = max(1, img.height * maxSide / m)
+        guard let c = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { return img }
+        c.interpolationQuality = .high
+        c.draw(img, in: CGRect(x: 0, y: 0, width: w, height: h))
+        return c.makeImage() ?? img
     }
 
     /// Ordre de lecture : de haut en bas, d'après le cadre de Vision (les boîtes de lettres se chevauchent quand deux lignes se touchent).
@@ -188,16 +225,19 @@ final class IdentifyModel: ObservableObject {
         let others = lines.indices.filter { $0 != lineIndex }.map { lines[$0] }
         let my = job
         phase = hits.isEmpty ? .ranking : phase
-        Task.detached(priority: .userInitiated) {
+        let gate = self.gate
+        Self.workQueue.async {
+            guard gate.value == my else { return }
             let r = FMIndex.shared.rank(l, with: others, sources: src)
-            await MainActor.run {
+            guard gate.value == my else { return }
+            DispatchQueue.main.async { MainActor.assumeIsolated {
                 guard my == self.job else { return }
                 self.rawHits = r.hits; self.hits = r.hits; self.compared = r.compared
                 self.elapsed = Date().timeIntervalSince(started)
                 if !r.hits.contains(where: { $0.id == self.selected }) { self.selected = r.hits.first?.id }
                 self.phase = .done
                 self.mergeAI()
-            }
+            } }
         }
     }
 
@@ -208,14 +248,34 @@ final class IdentifyModel: ObservableObject {
         guard f.text != l.text else { return true }
         lines[lineIndex] = f
         if preview == l.text { preview = f.text }
+        if readTexts.indices.contains(lineIndex) { FMMemory.shared.learn(read: readTexts[lineIndex], fixed: f.text); memTick += 1 }
+        memFixed.insert(lineIndex)
         rerank()
         return true
+    }
+
+    /// Annule ce que la mémoire a changé sur la ligne affichée, et lui fait oublier ces leçons.
+    func undoMemory() {
+        guard let used = memUsed[lineIndex], rawLines.indices.contains(lineIndex), lines.indices.contains(lineIndex) else { return }
+        let old = lines[lineIndex].text
+        lines[lineIndex] = rawLines[lineIndex]
+        FMMemory.shared.forget(used)
+        memUsed[lineIndex] = nil; memFixed.remove(lineIndex); memTick += 1
+        if preview == old { preview = lines[lineIndex].text }
+        rerank()
+    }
+
+    /// L'utilisateur a choisi cette police pour la ligne affichée : la mémoire la remontera pour une écriture proche.
+    func confirmFont(_ face: FMFace) {
+        guard let l = line else { return }
+        FMMemory.shared.learn(pick: face.ps, line: l); memTick += 1
     }
 
     /// Corrige une lettre mal lue (même forme, autre caractère).
     func correct(_ i: Int, to ch: Character) {
         guard var l = line, l.glyphs.indices.contains(i), let slot = FM.slotOf[ch] else { return }
         let g = l.glyphs[i]
+        if !l.connected { FMMemory.shared.learn(letter: ch, coefs: g.coefs); memTick += 1 }
         l.glyphs[i] = FMGlyph(char: ch, slot: slot, rect: g.rect, coefs: g.coefs, metrics: g.metrics, li: g.li)
         var letters = Array(l.text.filter { !$0.isWhitespace })
         if letters.indices.contains(g.li) { letters[g.li] = ch }
@@ -254,7 +314,7 @@ final class IdentifyModel: ObservableObject {
         var changed = false
         for i in lines.indices {
             let old = lines[i].text, new = t[i]
-            guard !new.isEmpty, new != old, Self.edits(old, new) <= max(3, old.count / 3), let f = lines[i].retexted(new, force: true) else { continue }
+            guard !memFixed.contains(i), !new.isEmpty, new != old, Self.edits(old, new) <= max(3, old.count / 3), let f = lines[i].retexted(new, force: true) else { continue }
             lines[i] = f; changed = true
             if i == lineIndex, preview == old { preview = new }
         }
@@ -282,7 +342,7 @@ final class IdentifyModel: ObservableObject {
         let total = w.values.reduce(0, +)
         if let top = w.max(by: { $0.value < $1.value }), total > 0, Double(top.value) / Double(total) >= 0.6 { aiCategory = top.key } else { aiCategory = nil }
         hits = rawHits
-        guard !ai.isEmpty, let l = effectiveLine else { return }
+        guard let l = effectiveLine else { return }
         var extra: [FMHit] = []
         for s in ai { for f in FMIndex.shared.faces(named: s.name).prefix(4) where sources.contains(f.src) && !hits.contains(where: { $0.face.ps == f.ps }) {
             if let h = FMIndex.shared.check(l, face: f) { extra.append(h) }
@@ -296,6 +356,14 @@ final class IdentifyModel: ObservableObject {
                 let k = h.face.scriptKind
                 let f: Float = k > 0 ? 1 : (k < 0 ? 1.6 : 1.25)
                 return f == 1 ? h : FMHit(face: h.face, distance: h.distance * f, similarity: Int((100 * exp(-h.distance * f / tau)).rounded()), perGlyph: h.perGlyph)
+            }.sorted { $0.distance < $1.distance }
+        }
+        let boost = FMMemory.shared.boosts(for: l)
+        if !boost.isEmpty {
+            let tau = FMIndex.shared.tau(for: l)
+            hits = hits.map { h in
+                guard let f = boost[h.face.ps] else { return h }
+                return FMHit(face: h.face, distance: h.distance * f, similarity: Int((100 * exp(-h.distance * f / tau)).rounded()), perGlyph: h.perGlyph)
             }.sorted { $0.distance < $1.distance }
         }
         if !hits.contains(where: { $0.id == selected }) { selected = hits.first?.id }
@@ -625,6 +693,7 @@ private struct LeftColumn: View {
     @ObservedObject var idx = FMIndex.shared
     @State var keyDraft = ""
     @State var provider = FMAI.provider
+    @State var memOn = FMMemory.enabled
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             if let img = m.image { PhotoBoxes(img: img) }
@@ -638,6 +707,12 @@ private struct LeftColumn: View {
             if let l = m.line {
                 Label11(t: L.t("idf.text"))
                 ReadTextField(text: l.text).id(String(m.lineIndex) + l.text)
+                if m.memoryApplied {
+                    HStack(spacing: 8) {
+                        Text(L.t("idf.mem.applied")).font(.system(size: 12)).foregroundStyle(Theme.t2)
+                        Button(L.t("idf.mem.undo")) { m.undoMemory() }.buttonStyle(IdfButton())
+                    }.padding(.bottom, 8)
+                }
                 if l.connected {
                     // Écriture liée : pas de cases par lettre (la découpe y est fausse), la zone réellement comparée.
                     Label11(t: L.t("idf.zone"))
@@ -654,6 +729,18 @@ private struct LeftColumn: View {
             }
             Label11(t: L.t("idf.preview"))
             TextField("", text: $m.preview).textFieldStyle(.plain).padding(.horizontal, 10).padding(.vertical, 7).background(Theme.ctl, in: RoundedRectangle(cornerRadius: Theme.r))
+            HStack(spacing: 10) {
+                Toggle("", isOn: Binding(get: { memOn }, set: { memOn = $0; FMMemory.enabled = $0 })).toggleStyle(.switch).labelsHidden().controlSize(.small)
+                Text(L.t("idf.mem"))
+                Text(L.t("idf.mem.note")).font(.system(size: 11.5)).foregroundStyle(Theme.t2)
+            }.padding(.top, 14)
+            HStack(spacing: 10) {
+                let c = { _ = m.memTick; return FMMemory.shared.counts }()
+                Text(L.t("idf.mem.count", c.letters, c.words, FMMemory.shared.pickCount)).font(.system(size: 11.5)).foregroundStyle(Theme.t2)
+                if c.letters + c.words + FMMemory.shared.pickCount > 0 {
+                    Button(L.t("idf.mem.clear")) { FMMemory.shared.clear(); m.memTick += 1 }.buttonStyle(.plain).font(.system(size: 12)).foregroundStyle(Theme.t2)
+                }
+            }.padding(.top, 6)
             HStack(spacing: 10) {
                 Toggle("", isOn: $m.aiOn).toggleStyle(.switch).labelsHidden().controlSize(.small)
                 Text(L.t("idf.ai"))
@@ -851,11 +938,11 @@ struct HitAction: View {
         case "lib":
             if let r = cat.fonts.first(where: { $0.id == face.ref }) {
                 if r.enabled { Text(L.t("idf.active") + " ✓").font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.ok) }
-                else { Button(L.t("idf.activate")) { cat.setActive([r], on: true) }.buttonStyle(IdfButton()) }
+                else { Button(L.t("idf.activate")) { IdentifyModel.shared.confirmFont(face); cat.setActive([r], on: true) }.buttonStyle(IdfButton()) }
             }
         case "gf":
             if dl.isBusy(face.family) { Text(L.t("idf.installing")).font(.system(size: 12)).foregroundStyle(Theme.t2) }
-            else if let f = RemoteCatalog.shared.families.first(where: { $0.id == face.ref }) { Button(L.t("idf.install")) { dl.install(f) }.buttonStyle(IdfButton(primary: true)) }
+            else if let f = RemoteCatalog.shared.families.first(where: { $0.id == face.ref }) { Button(L.t("idf.install")) { IdentifyModel.shared.confirmFont(face); dl.install(f) }.buttonStyle(IdfButton(primary: true)) }
         default:
             EmptyView()
         }
@@ -1084,7 +1171,7 @@ private struct AIBox: View {
                     }
                 }
             }
-        }.frame(maxWidth: .infinity, alignment: .leading).padding(12).background(Theme.card, in: RoundedRectangle(cornerRadius: 10))
+        }.frame(maxWidth: .infinity, alignment: .leading).padding(12).background(Theme.onFill, in: RoundedRectangle(cornerRadius: 10))
     }
 }
 
@@ -1094,6 +1181,15 @@ private struct MoreBox: View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) { Text(L.t("idf.more")).font(.system(size: 13, weight: .semibold)); Text(L.t("idf.more.note")).font(.system(size: 12)).foregroundStyle(Theme.t2).lineLimit(2) }
             HStack(spacing: 6) { ForEach(IdentifyBridge.sites) { p in Button(p.name) { m.openSite(p) }.buttonStyle(IdfButton()) } }
-        }.frame(maxWidth: .infinity, alignment: .leading).padding(12).background(Theme.card, in: RoundedRectangle(cornerRadius: 10))
+        }.frame(maxWidth: .infinity, alignment: .leading).padding(12).background(Theme.onFill, in: RoundedRectangle(cornerRadius: 10))
     }
+}
+
+
+/// Numéro de la tâche en cours, lisible depuis n'importe quel fil.
+final class JobGate: @unchecked Sendable {
+    private var v = 0
+    private let lock = NSLock()
+    func set(_ x: Int) { lock.lock(); v = x; lock.unlock() }
+    var value: Int { lock.lock(); defer { lock.unlock() }; return v }
 }

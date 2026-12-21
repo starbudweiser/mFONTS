@@ -50,6 +50,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if let i = CommandLine.arguments.firstIndex(of: "--selftest-identify"), i + 1 < CommandLine.arguments.count {
             IdentifySelfTest.run(URL(fileURLWithPath: CommandLine.arguments[i + 1])); NSApp.terminate(nil); return
         }
+        if let i = CommandLine.arguments.firstIndex(of: "--stress-import"), i + 1 < CommandLine.arguments.count {
+            let dir = URL(fileURLWithPath: CommandLine.arguments[i + 1])
+            Task { await StressTest.importZips(dir); NSApp.terminate(nil) }; return
+        }
+        if let i = CommandLine.arguments.firstIndex(of: "--stress-font"), i + 1 < CommandLine.arguments.count { StressTest.fontProbe(CommandLine.arguments[i + 1]); NSApp.terminate(nil); return }
+        if CommandLine.arguments.contains("--stress-identify") { StressTest.identify(); NSApp.terminate(nil); return }
+        if CommandLine.arguments.contains("--calibrate-memory") { IdentifySelfTest.calibrateMemory(); NSApp.terminate(nil); return }
         if let i = CommandLine.arguments.firstIndex(of: "--read-image"), i + 1 < CommandLine.arguments.count {
             IdentifySelfTest.readImage(URL(fileURLWithPath: CommandLine.arguments[i + 1])); NSApp.terminate(nil); return
         }

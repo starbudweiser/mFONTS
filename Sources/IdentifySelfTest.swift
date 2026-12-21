@@ -86,6 +86,60 @@ enum IdentifySelfTest {
         }
     }
 
+    /// Calibre le seuil de la mémoire de lettres : taux de bons et de faux rapprochements, sur des lettres rendues dans plusieurs
+    /// polices, tailles, inclinaisons et flous. « même police » imite le cas réel (la même écriture sur une autre image).
+    static func calibrateMemory() {
+        let fonts = ["Didot", "Futura", "Baskerville", "Avenir Next", "Georgia", "Helvetica Neue", "Optima", "Gill Sans"]
+        let texts = ["Hamburgefonstiv", "Quickbrownjumpsvexlazydog", "WXYZKCDLPQ"]
+        let variants: [(CGFloat, CGFloat, Double)] = [(80, 0, 0), (48, 0.03, 1.2), (110, -0.03, 2.2), (70, 0.02, 0.6), (56, -0.02, 1.6)]
+        func blur(_ img: CGImage, _ r: Double) -> CGImage {
+            guard r > 0, let f = CIFilter(name: "CIGaussianBlur") else { return img }
+            let ci = CIImage(cgImage: img).clampedToExtent()
+            f.setValue(ci, forKey: kCIInputImageKey); f.setValue(r, forKey: kCIInputRadiusKey)
+            guard let o = f.outputImage?.cropped(to: CGRect(x: 0, y: 0, width: img.width, height: img.height)) else { return img }
+            return CIContext().createCGImage(o, from: o.extent) ?? img
+        }
+        typealias G = (ch: Character, c: [Float])
+        var set: [[[G]]] = []   // [police][variante] -> lettres
+        for f in fonts {
+            var per: [[G]] = []
+            for v in variants {
+                var gs: [G] = []
+                for t in texts {
+                    guard let img = sign(t, font: f, size: v.0, angle: v.1), let l = FMReader.read(blur(img, v.2)).first, !l.connected,
+                          l.text.filter({ !$0.isWhitespace }) == t else { continue }
+                    for g in l.glyphs { gs.append((g.char, g.coefs)) }
+                }
+                per.append(gs)
+            }
+            set.append(per)
+            print("  \(f) : " + per.map { String($0.count) }.joined(separator: " / ") + " lettres lues")
+        }
+        func tpl(_ fi: Int) -> [G] { set[fi][0] }
+        print("seuil | même police : bon / faux (sur lues) | autres polices : faux / neutre")
+        for thr: Float in [0.08, 0.1, 0.12, 0.15, 0.18, 0.22, 0.3] {
+            var sg = 0, sw = 0, sn = 0, og = 0, ow = 0, on = 0
+            for fi in fonts.indices {
+                let t = tpl(fi)
+                for fj in fonts.indices { for vi in 1..<variants.count { for chunk in stride(from: 0, to: set[fj][vi].count, by: 12).map({ Array(set[fj][vi][$0..<min($0 + 12, set[fj][vi].count)]) }) {
+                  // Filtre de ligne : la mémoire ne s'applique que si assez de lettres de la ligne ressemblent à une forme apprise.
+                  let nearN = chunk.filter { p in t.contains { FMMemory.dist($0.c, p.c) < thr } }.count
+                  let gateOK = chunk.count >= 3 && Double(nearN) / Double(chunk.count) >= FMMemory.gate
+                  for p in chunk {
+                    var best: (Float, Character)? = nil, other: Float = .infinity
+                    for x in t { let d = FMMemory.dist(x.c, p.c)
+                        if best == nil || d < best!.0 { if let b = best, b.1 != x.ch { other = min(other, b.0) }; best = (d, x.ch) }
+                        else if x.ch != best!.1 { other = min(other, d) } }
+                    let applied = gateOK && best != nil && best!.0 < thr && other > best!.0 * 1.3
+                    if fi == fj { sn += 1; if applied { if best!.1 == p.ch { sg += 1 } else { sw += 1 } } }
+                    else { on += 1; if applied { if best!.1 == p.ch { og += 1 } else { ow += 1 } } }
+                } } } }
+            }
+            print(String(format: "%.2f  | %4.1f %% / %4.1f %% (%d) | %4.1f %% / %4.1f %% (%d)", thr, 100 * Double(sg) / Double(max(sn, 1)), 100 * Double(sw) / Double(max(sn, 1)), sn,
+                         100 * Double(ow) / Double(max(on, 1)), 100 * Double(og) / Double(max(on, 1)), on))
+        }
+    }
+
     static func run(_ dir: URL) {
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         var ok = true
@@ -95,6 +149,7 @@ enum IdentifySelfTest {
             while !cond() && Date() < end { RunLoop.main.run(until: Date().addingTimeInterval(0.1)) }
         }
         let idx = FMIndex.shared, m = IdentifyModel.shared
+        FMMemory.shared.overrideFile = dir.appendingPathComponent("memoire-test.json"); FMMemory.shared.clear()
         idx.prepare()
         wait({ idx.count > 0 && idx.localProgress == nil }, 300)
         RunLoop.main.run(until: Date().addingTimeInterval(1))
@@ -125,6 +180,47 @@ enum IdentifySelfTest {
             m.correct(0, to: "D"); RunLoop.main.run(until: Date().addingTimeInterval(0.8))
             check("lettre corrigée (B → D)", m.line?.text.hasPrefix("D") == true)
             m.load(img, remember: false); wait({ m.phase == .done }, 60)
+            // Mémoire : la lettre corrigée est reconnue à la lecture suivante, même sur une autre taille.
+            check("mémoire : lettre retrouvée (même image)", m.line?.text.hasPrefix("D") == true)
+            if let img2 = sign("Boulangerie", font: "Didot", size: 64, angle: 0.03) {
+                m.load(img2, remember: false); wait({ m.phase == .done }, 60)
+                check("mémoire : lettre retrouvée (autre taille, autre inclinaison)", m.line?.text.hasPrefix("D") == true)
+            }
+            if let img3 = sign("Brasserie", font: "Didot", size: 90, angle: 0) {
+                m.load(img3, remember: false); wait({ m.phase == .done }, 60)
+                print("  « Brasserie » avec B→D appris : lu « \(m.line?.text ?? "—") »")
+            }
+        }
+        if let img = sign("Typographie", font: "Futura", size: 90, angle: 0) {
+            m.load(img, remember: false); wait({ m.phase == .done }, 60)
+            let orig = m.line?.text ?? ""
+            m.setText("Typographic"); RunLoop.main.run(until: Date().addingTimeInterval(0.8))
+            m.load(img, remember: false); wait({ m.phase == .done }, 60)
+            check("mémoire : texte corrigé retrouvé", m.line?.text == "Typographic")
+            FMMemory.shared.clear(); m.load(img, remember: false); wait({ m.phase == .done }, 60)
+            check("mémoire effacée : lecture d'origine", m.line?.text == orig)
+        }
+        // Annuler la mémoire : la lecture d'origine revient et la leçon est oubliée.
+        if let img = sign("Boulangerie", font: "Didot", size: 90, angle: -0.04) {
+            m.load(img, remember: false); wait({ m.phase == .done }, 60)
+            m.correct(0, to: "D"); RunLoop.main.run(until: Date().addingTimeInterval(0.8))
+            m.load(img, remember: false); wait({ m.phase == .done }, 60)
+            check("mémoire appliquée signalée", m.memoryApplied && m.line?.text.hasPrefix("D") == true)
+            m.undoMemory(); RunLoop.main.run(until: Date().addingTimeInterval(0.8))
+            check("annuler : lecture d'origine", !m.memoryApplied && m.line?.text.hasPrefix("B") == true)
+            m.load(img, remember: false); wait({ m.phase == .done }, 60)
+            check("annuler : leçon oubliée", !m.memoryApplied && m.line?.text.hasPrefix("B") == true)
+        }
+        // Choix de la police : elle remonte pour une écriture proche.
+        if let img = sign("Hamburgefonstiv", font: "Futura", size: 90, angle: 0) {
+            m.load(img, remember: false); wait({ m.phase == .done }, 60)
+            if m.hits.count > 6, !(m.line?.connected ?? true) {
+                let pick = m.hits[5].face
+                m.confirmFont(pick)
+                m.load(img, remember: false); wait({ m.phase == .done }, 60)
+                let r = m.hits.firstIndex { $0.face.ps == pick.ps } ?? 99
+                check("police choisie remontée (5e → mieux)", r < 5)
+            } else { print("  (choix de police : ligne ignorée)") }
         }
         // Google Fonts : 30 familles téléchargées, signées, puis retrouvées.
         if CommandLine.arguments.contains("--cloud") {

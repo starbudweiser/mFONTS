@@ -31,6 +31,8 @@ struct FontIndex: Sendable {
 enum DocFonts {
     static let extensions: Set<String> = ["psd", "psb", "ai", "indd", "idml", "pdf", "eps", "pages", "key", "numbers", "docx", "pptx", "xlsx", "aep", "aepx", "sketch", "svg", "odt", "rtf", "prproj", "mogrt", "drp", "comp", "setting"]
     private static let maxBytes = 400 * 1024 * 1024
+    /// Un élément d'archive ou un flux décompressé (noms de polices d'un document) : au-delà, on l'abandonne plutôt que de le charger.
+    private static let maxEntry = 64 * 1024 * 1024
 
     /// Noms de polices que cite un document, par format.
     /// - Returns: (noms certains : attributs de police ; noms possibles : chaînes de texte brut du fichier).
@@ -185,15 +187,22 @@ enum DocFonts {
         let p = Process(); p.executableURL = URL(fileURLWithPath: "/usr/bin/gunzip"); p.arguments = ["-c", u.path]
         let out = Pipe(); p.standardOutput = out; p.standardError = FileHandle.nullDevice
         do { try p.run() } catch { return nil }
-        let d = out.fileHandleForReading.readDataToEndOfFile(); p.waitUntilExit()
-        return d.isEmpty ? nil : d
+        let d = capped(out, p, limit: maxEntry + 1); p.waitUntilExit()
+        return d.isEmpty || d.count > maxEntry ? nil : d
+    }
+
+    /// Lit la sortie d'un processus sans dépasser `limit` octets : au-delà, le processus est arrêté (archive piégée qui se décompresse sans fin).
+    private static func capped(_ pipe: Pipe, _ p: Process, limit: Int) -> Data {
+        var d = Data()
+        while let c = try? pipe.fileHandleForReading.read(upToCount: 65536), !c.isEmpty { d.append(c); if d.count > limit { p.terminate(); break } }
+        return d
     }
 
     private static func run(_ args: [String]) -> Data? {
         let p = Process(); p.executableURL = URL(fileURLWithPath: "/usr/bin/unzip"); p.arguments = args
         let out = Pipe(); p.standardOutput = out; p.standardError = FileHandle.nullDevice
         do { try p.run() } catch { return nil }
-        let d = out.fileHandleForReading.readDataToEndOfFile()
+        let d = capped(out, p, limit: maxEntry + 1)
         p.waitUntilExit()
         return d
     }
@@ -202,7 +211,7 @@ enum DocFonts {
         return s.split(separator: "\n").map(String.init)
     }
     private static func zipRead(_ u: URL, _ entry: String) -> Data? {
-        guard let d = run(["-p", u.path, entry]), d.count < maxBytes else { return nil }
+        guard let d = run(["-p", u.path, entry]), d.count <= maxEntry else { return nil }
         return d
     }
 

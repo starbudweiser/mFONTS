@@ -25,7 +25,10 @@ enum Activation {
 @MainActor
 enum FontCache {
     private static var cache: [String: CTFontDescriptor] = [:]
+    private static var order: [String] = []
     private static var missing: Set<String> = []
+    /// Au-delà, les plus anciens aperçus sont oubliés : chaque police chargée garde ses données en mémoire (plusieurs Mo pour 100 polices).
+    private static let limit = 700
 
     static func exists(_ f: FontRec) -> Bool { descriptor(f) != nil }
 
@@ -35,6 +38,8 @@ enum FontCache {
         guard let ds = CTFontManagerCreateFontDescriptorsFromURL(f.url as CFURL) as? [CTFontDescriptor], !ds.isEmpty else { missing.insert(f.id); return nil }
         let d = ds.first { (CTFontDescriptorCopyAttribute($0, kCTFontNameAttribute) as? String) == f.ps } ?? ds[0]
         cache[f.id] = d
+        order.append(f.id)
+        if order.count > limit { for k in order.prefix(limit / 3) { cache[k] = nil }; order.removeFirst(limit / 3) }
         return d
     }
 
@@ -48,5 +53,5 @@ enum FontCache {
         return unsafeBitCast(CTFontCreateWithFontDescriptor(d, size, nil), to: NSFont.self)
     }
 
-    static func reset() { cache = [:]; missing = [] }
+    static func reset() { cache = [:]; order = []; missing = [] }
 }

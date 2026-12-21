@@ -74,6 +74,8 @@ enum StoreSelfTest {
         let dir1 = c.folder(for: lib1)
         var mine = c.fonts.filter { $0.lib == id1 }
         check("ajout : \(n) polices copiées dans « \(dir1.lastPathComponent) »", n >= files.count && !mine.isEmpty && mine.allSatisfy { LibraryStore.isInside($0.path, dir1) && fm.fileExists(atPath: $0.path) })
+        for f in mine { print("   · \(f.ps) → \(f.path) · dans le dossier \(LibraryStore.isInside(f.path, dir1)) · présent \(fm.fileExists(atPath: f.path))") }
+        print("   dossier \(dir1.path) · contenu \((try? fm.contentsOfDirectory(atPath: dir1.path)) ?? [])")
         check("ajout : originaux en place", files.allSatisfy { fm.fileExists(atPath: $0.path) })
         // Le même fichier ajouté deux fois n'est pas dupliqué.
         _ = c.addFiles([files[0]], library: lib1)

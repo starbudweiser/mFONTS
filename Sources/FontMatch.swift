@@ -458,7 +458,8 @@ enum FMReader {
                         if label[k] < 0 && segInk[k] > thr { label[k] = id; stack.append(Int32(k)) }
                     } }
                 }
-                comps.append(c)
+                // Les miettes (moins que `minArea`) seraient écartées plus bas : on ne les garde pas, et une image qui en produit des milliers est du bruit.
+                if c.area >= minArea { comps.append(c); if comps.count > 6000 { return [] } }
             }
             comps = comps.filter { c in
                 let ch = CGFloat(c.y1 - c.y0 + 1), cw = CGFloat(c.x1 - c.x0 + 1)

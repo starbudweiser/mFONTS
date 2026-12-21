@@ -103,6 +103,12 @@ final class Catalog: ObservableObject {
     nonisolated static let storeEnabled = !CommandLine.arguments.contains { $0.hasPrefix("--selftest") } || CommandLine.arguments.contains("--selftest-store")
 
     nonisolated static var dataDir: URL {
+        // Essais : un dossier de données jetable, pour ne jamais toucher aux vraies bibliothèques.
+        if let t = ProcessInfo.processInfo.environment["MFONTS_DATA_DIR"], !t.isEmpty {
+            let u = URL(fileURLWithPath: t, isDirectory: true)
+            try? FileManager.default.createDirectory(at: u, withIntermediateDirectories: true)
+            return u
+        }
         let name = (Bundle.main.infoDictionary?["CFBundleName"] as? String) ?? "mFONTS"
         let u = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent(name)
         try? FileManager.default.createDirectory(at: u, withIntermediateDirectories: true)
@@ -570,6 +576,7 @@ final class Catalog: ObservableObject {
                 }
             } else if exts.contains(u.pathExtension.lowercased()) { files.append(u) }
         }
+        files = files.filter(SafeFiles.isFont)      // une police est copiée dans la bibliothèque seulement si c'en est une
         let lib = library ?? LibRec(id: "local", name: L.t("lib.added"), color: "#2C9ED6")
         let fixed = repairMissing(files)
         files = fixed.rest

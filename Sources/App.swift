@@ -50,6 +50,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if let i = CommandLine.arguments.firstIndex(of: "--selftest-identify"), i + 1 < CommandLine.arguments.count {
             IdentifySelfTest.run(URL(fileURLWithPath: CommandLine.arguments[i + 1])); NSApp.terminate(nil); return
         }
+        if let i = CommandLine.arguments.firstIndex(of: "--read-image"), i + 1 < CommandLine.arguments.count {
+            IdentifySelfTest.readImage(URL(fileURLWithPath: CommandLine.arguments[i + 1])); NSApp.terminate(nil); return
+        }
         if CommandLine.arguments.contains("--selftest-libs") { selfTestLibs(); NSApp.terminate(nil); return }
         if let i = CommandLine.arguments.firstIndex(of: "--selftest-settings"), i + 1 < CommandLine.arguments.count {
             let dir = CommandLine.arguments[i + 1]

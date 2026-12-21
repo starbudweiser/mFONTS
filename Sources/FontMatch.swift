@@ -10,6 +10,7 @@ import CoreGraphics
 import CoreText
 import Vision
 import Accelerate
+import AppKit
 import ImageIO
 
 enum FM {
@@ -194,6 +195,23 @@ struct FMLine: Sendable {
 }
 
 extension FMLine {
+    /// Même ligne avec un autre texte : permis si le nombre de lettres est le même, ou pour une écriture liée (comparée en mot entier).
+    func retexted(_ t: String) -> FMLine? {
+        let new = t.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !new.isEmpty else { return nil }
+        let a = Array(text.filter { !$0.isWhitespace }), b = Array(new.filter { !$0.isWhitespace })
+        guard connected || a.count == b.count else { return nil }
+        var gl = glyphs
+        if a.count == b.count {
+            for i in gl.indices where b.indices.contains(gl[i].li) {
+                if let slot = FM.slotOf[b[gl[i].li]] { let g = gl[i]; gl[i] = FMGlyph(char: b[g.li], slot: slot, rect: g.rect, coefs: g.coefs, metrics: g.metrics, li: g.li) }
+            }
+        }
+        var l = FMLine(text: new, glyphs: gl, unit: unit, capMode: capMode, baseStart: baseStart, baseDir: baseDir, darkOnLight: darkOnLight, box: box)
+        l.connected = connected; l.word = word; l.wordCols = wordCols
+        return l
+    }
+
     /// Même ligne, géométrie ramenée à une autre échelle d'image.
     func scaled(_ f: CGFloat) -> FMLine {
         func r(_ x: CGRect) -> CGRect { CGRect(x: x.minX * f, y: x.minY * f, width: x.width * f, height: x.height * f) }
@@ -275,14 +293,72 @@ enum FMReader {
         let fill = backgroundGuess(image)
         var lines: [FMLine] = []
         for o in obs {
-            guard let cand = o.topCandidates(1).first else { continue }
-            let str = cand.string
+            let cands = o.topCandidates(5)
+            guard let cand = cands.first else { continue }
+            let str = bestSpelled(cands)
             guard str.contains(where: { !$0.isWhitespace }) else { continue }
             let bl = CGPoint(x: o.bottomLeft.x * W, y: o.bottomLeft.y * H), br = CGPoint(x: o.bottomRight.x * W, y: o.bottomRight.y * H)
             let tl = CGPoint(x: o.topLeft.x * W, y: o.topLeft.y * H)
             if let l = analyse(image, text: str, bl: bl, br: br, tl: tl, quads: quads, fill: fill) { lines.append(l) }
         }
         return lines
+    }
+
+    /// Vision se trompe surtout sur les écritures (« Cuiginiers » pour « Cuisiniers ») : entre ses meilleures lectures,
+    /// on garde celle qui a le moins de mots inconnus, à confiance comparable.
+    static func bestSpelled(_ cands: [VNRecognizedText]) -> String {
+        guard let top = cands.first else { return "" }
+        let base = unknownWords(top.string)
+        // Une lecture sûre (confiance 1) n'est jamais retouchée : noms propres et marques restent tels quels.
+        guard base > 0, top.confidence < 0.9 else { return top.string }
+        var best = (top.string, base)
+        for c in cands.dropFirst() where c.confidence >= top.confidence * 0.4 {
+            let n = unknownWords(c.string)
+            if n < best.1 { best = (c.string, n) }
+        }
+        return fixOneLetter(best.0)
+    }
+
+    /// Un mot inconnu à une seule lettre d'un mot du dictionnaire (« Cuiginiers » → « Cuisiniers ») : la lettre est remplacée.
+    /// Seules les substitutions sont permises, le nombre de lettres (et donc les boîtes de Vision) ne change pas.
+    static func fixOneLetter(_ s: String) -> String {
+        let sc = NSSpellChecker.shared
+        var out = ""
+        var word = ""
+        func flush() {
+            defer { word = "" }
+            guard word.count >= 5 else { out += word; return }
+            let langs = ["fr", "en", "es", "it", "de"]
+            if langs.contains(where: { sc.checkSpelling(of: word, startingAt: 0, language: $0, wrap: false, inSpellDocumentWithTag: 0, wordCount: nil).location == NSNotFound }) { out += word; return }
+            let w = Array(word)
+            for l in ["fr", "en"] {
+                let g = sc.guesses(forWordRange: NSRange(location: 0, length: word.utf16.count), in: word, language: l, inSpellDocumentWithTag: 0) ?? []
+                if let hit = g.first(where: { c in
+                    let a = Array(c)
+                    return a.count == w.count && zip(a, w).filter { $0.lowercased() != $1.lowercased() }.count == 1
+                }) {
+                    // Garde la casse d'origine : seule la lettre qui change vient du dictionnaire.
+                    let a = Array(hit)
+                    out += String(zip(a, w).map { $0.lowercased() == $1.lowercased() ? $1 : ($1.isUppercase ? Character($0.uppercased()) : Character($0.lowercased())) })
+                    return
+                }
+            }
+            out += word
+        }
+        for ch in s { if ch.isLetter { word.append(ch) } else { flush(); out.append(ch) } }
+        flush()
+        return out
+    }
+
+    static func unknownWords(_ s: String) -> Int {
+        let sc = NSSpellChecker.shared
+        var n = 0
+        for w in s.split(whereSeparator: { !$0.isLetter }) where w.count > 2 {
+            let word = String(w)
+            let known = ["fr", "en", "es", "it", "de"].contains { sc.checkSpelling(of: word, startingAt: 0, language: $0, wrap: false, inSpellDocumentWithTag: 0, wordCount: nil).location == NSNotFound }
+            if !known { n += 1 }
+        }
+        return n
     }
 
     static func backgroundGuess(_ img: CGImage) -> CGFloat {

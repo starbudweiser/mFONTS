@@ -31,6 +31,39 @@ enum IdentifySelfTest {
         return c.makeImage()
     }
 
+    /// Affiche ce que le moteur lit dans une image (mise au point de la lecture).
+    static func readImage(_ url: URL) {
+        guard let src = CGImageSourceCreateWithURL(url as CFURL, nil), let img = CGImageSourceCreateImageAtIndex(src, 0, nil) else { print("image illisible"); return }
+        let t0 = Date()
+        let ls = FMReader.read(img)
+        print("image \(img.width)×\(img.height) · \(ls.count) ligne(s) · \(Int(Date().timeIntervalSince(t0) * 1000)) ms")
+        for l in ls { print("  « \(l.text) » glyphes \(l.glyphs.count) liée \(l.connected) unité \(Int(l.unit)) boîte \(Int(l.box.minX)),\(Int(l.box.minY)) \(Int(l.box.width))×\(Int(l.box.height))") }
+        let idx = FMIndex.shared
+        idx.prepare()
+        let end = Date().addingTimeInterval(300)
+        while !(idx.count > 0 && idx.localProgress == nil) && Date() < end { RunLoop.main.run(until: Date().addingTimeInterval(0.1)) }
+        RunLoop.main.run(until: Date().addingTimeInterval(1))
+        let want = ProcessInfo.processInfo.environment["FM_TEXT"]
+        for l in ls.sorted(by: { $0.glyphs.count > $1.glyphs.count }).prefix(1) {
+            let r = idx.rank(l, sources: ["lib", "sys"])
+            print("  classement sur « \(l.text) » (\(r.compared) comparées) :")
+            for h in r.hits.prefix(8) { print(String(format: "    %.3f  %@", h.distance, h.face.name)) }
+            _ = want
+        }
+        if let pv = ProcessInfo.processInfo.environment["FM_AI"], let p = FMProvider(rawValue: pv) {
+            FMAI.provider = p
+            var res: Result<[FMSuggestion], Error>?
+            Task { do { res = .success(try await FMAI.suggest(img)) } catch { res = .failure(error) } }
+            let t = Date()
+            while res == nil && Date().timeIntervalSince(t) < 150 { RunLoop.main.run(until: Date().addingTimeInterval(0.1)) }
+            switch res {
+            case .success(let r): print("  IA \(pv) (\(Int(Date().timeIntervalSince(t))) s) :"); for x in r { print("    \(x.confidence) % \(x.name) · \(x.note)") }
+            case .failure(let e): print("  IA \(pv) : \(e.localizedDescription)")
+            case nil: print("  IA \(pv) : délai dépassé")
+            }
+        }
+    }
+
     static func run(_ dir: URL) {
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         var ok = true

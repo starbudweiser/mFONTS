@@ -192,6 +192,17 @@ final class IdentifyModel: ObservableObject {
         }
     }
 
+    /// Remplace le texte lu de la ligne (écriture mal lue). Refusé si le nombre de lettres change sur une ligne non liée.
+    @discardableResult
+    func setText(_ t: String) -> Bool {
+        guard let l = line, let f = l.retexted(t) else { return false }
+        guard f.text != l.text else { return true }
+        lines[lineIndex] = f
+        if preview == l.text { preview = f.text }
+        rerank()
+        return true
+    }
+
     /// Corrige une lettre mal lue (même forme, autre caractère).
     func correct(_ i: Int, to ch: Character) {
         guard var l = line, l.glyphs.indices.contains(i), let slot = FM.slotOf[ch] else { return }
@@ -542,10 +553,23 @@ private struct Label11: View {
     var body: some View { Text(t.uppercased()).font(.system(size: 11, weight: .bold)).tracking(0.4).foregroundStyle(Theme.t2).padding(.top, 14).padding(.bottom, 6) }
 }
 
+private struct ReadTextField: View {
+    @ObservedObject var m = IdentifyModel.shared
+    let text: String
+    @State var draft = ""
+    var body: some View {
+        TextField("", text: $draft).textFieldStyle(.plain).padding(.horizontal, 10).padding(.vertical, 7)
+            .background(Theme.ctl, in: RoundedRectangle(cornerRadius: Theme.r))
+            .onSubmit { if !m.setText(draft) { draft = text } }
+            .onAppear { draft = text }
+    }
+}
+
 private struct LeftColumn: View {
     @ObservedObject var m = IdentifyModel.shared
     @ObservedObject var idx = FMIndex.shared
     @State var keyDraft = ""
+    @State var provider = FMAI.provider
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             if let img = m.image { PhotoBoxes(img: img) }
@@ -557,6 +581,8 @@ private struct LeftColumn: View {
                 }.padding(.top, 10)
             }
             if let l = m.line {
+                Label11(t: L.t("idf.text"))
+                ReadTextField(text: l.text).id(String(m.lineIndex) + l.text)
                 Label11(t: L.t("idf.letters", l.glyphs.count))
                 if l.connected { Text(L.t("idf.connected")).font(.system(size: 12)).foregroundStyle(Theme.t2).padding(.bottom, 6) }
                 LettersStrip(line: l)
@@ -572,13 +598,24 @@ private struct LeftColumn: View {
                 Text(L.t("idf.ai"))
                 Text(L.t("idf.ai.note")).font(.system(size: 11.5)).foregroundStyle(Theme.t2)
             }.padding(.top, 14)
-            if m.aiOn && !FMAI.hasKey {
-                HStack(spacing: 6) {
-                    SecureField(L.t("idf.ai.key"), text: $keyDraft).textFieldStyle(.plain).padding(.horizontal, 10).padding(.vertical, 6).background(Theme.ctl, in: RoundedRectangle(cornerRadius: Theme.r))
-                    Button(L.t("idf.ai.save")) { if FMAI.setKey(keyDraft) { keyDraft = ""; m.aiState = .idle; m.askAI() } }.buttonStyle(IdfButton(primary: true)).disabled(keyDraft.count < 20)
+            if m.aiOn {
+                FlowLayout(spacing: 6) {
+                    ForEach(FMProvider.allCases, id: \.self) { p in
+                        Button { FMAI.provider = p; provider = p; m.ai = []; m.aiState = .idle; keyDraft = ""; if FMAI.ready { m.askAI() } }
+                            label: { chipLabel(L.t("idf.ai.p." + p.rawValue), on: provider == p) }.buttonStyle(.plain)
+                    }
                 }.padding(.top, 8)
-            } else if m.aiOn {
-                Button(L.t("idf.ai.forget")) { FMAI.setKey(nil); m.objectWillChange.send() }.buttonStyle(.plain).font(.system(size: 12)).foregroundStyle(Theme.t2).padding(.top, 6)
+                if !FMAI.ready {
+                    HStack(spacing: 6) {
+                        SecureField(L.t(provider == .gemini ? "idf.ai.gemkey" : "idf.ai.key"), text: $keyDraft).textFieldStyle(.plain).padding(.horizontal, 10).padding(.vertical, 6).background(Theme.ctl, in: RoundedRectangle(cornerRadius: Theme.r))
+                        Button(L.t("idf.ai.save")) { if FMAI.setKey(keyDraft, account: provider.account) { keyDraft = ""; m.aiState = .idle; m.askAI() } }.buttonStyle(IdfButton(primary: true)).disabled(keyDraft.count < 20)
+                    }.padding(.top, 8)
+                    if provider == .gemini { Text(L.t("idf.ai.gemhint")).font(.system(size: 11.5)).foregroundStyle(Theme.t2).padding(.top, 6) }
+                } else if provider == .claude && !FMAI.hasKey {
+                    Text(L.t("idf.ai.viacli")).font(.system(size: 11.5)).foregroundStyle(Theme.t2).padding(.top, 6)
+                } else if provider != .ollama {
+                    Button(L.t("idf.ai.forget")) { FMAI.setKey(nil, account: provider.account); m.objectWillChange.send() }.buttonStyle(.plain).font(.system(size: 12)).foregroundStyle(Theme.t2).padding(.top, 6)
+                }
             }
         }
     }

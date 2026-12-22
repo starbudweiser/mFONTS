@@ -90,6 +90,16 @@ final class InkPadView: NSView {
     private var current: InkStroke = []
     private var start = Date()
     private var last: (CGPoint, Date)?
+    private var erasing = false, erased = false
+
+    /// Le stylet retourné s'annonce en approchant de la tablette, pas dans les évènements de tracé : on le retient.
+    private static var eraserNear = false
+    private static var monitor: Any?
+    static func proximity(_ e: NSEvent) { eraserNear = e.isEnteringProximity && e.pointingDeviceType == .eraser }
+    override func viewDidMoveToWindow() {
+        guard Self.monitor == nil else { return }
+        Self.monitor = NSEvent.addLocalMonitorForEvents(matching: .tabletProximity) { InkPadView.proximity($0); return $0 }
+    }
 
     override var isFlipped: Bool { true }
     override var acceptsFirstResponder: Bool { true }
@@ -102,11 +112,13 @@ final class InkPadView: NSView {
         window?.makeFirstResponder(self)
         NSEvent.isMouseCoalescingEnabled = false
         start = Date(); last = nil; current = []
-        add(e)
+        erasing = Self.eraserNear && e.subtype == .tabletPoint; erased = false
+        if erasing { erase(e) } else { add(e) }
     }
-    override func mouseDragged(with e: NSEvent) { add(e) }
+    override func mouseDragged(with e: NSEvent) { if erasing { erase(e) } else { add(e) } }
     override func mouseUp(with e: NSEvent) {
         NSEvent.isMouseCoalescingEnabled = true
+        if erasing { erasing = false; if erased { onChange(strokes) }; return }
         guard !current.isEmpty else { return }
         strokes.append(current); current = []; onChange(strokes)
         InkMeter.shared.pressure = 0
@@ -130,6 +142,19 @@ final class InkPadView: NSView {
         if current.count > 4000 { current.removeLast() }
         InkMeter.shared.pressure = pr; InkMeter.shared.tilt = tilt
         needsDisplay = true
+    }
+
+    /// Retire les traits touchés par la gomme (à moins de 1,2 mm).
+    private func erase(_ e: NSEvent) {
+        let p = convert(e.locationInWindow, from: nil)
+        let x = Double((p.x - 12) / k), y = Double((p.y - baseY) / k), r = 1.2
+        func near(_ a: [Double], _ b: [Double]) -> Bool {      // distance du point au segment
+            let dx = b[0] - a[0], dy = b[1] - a[1], l = dx * dx + dy * dy
+            let t = l > 0 ? max(0, min(1, ((x - a[0]) * dx + (y - a[1]) * dy) / l)) : 0
+            return hypot(x - a[0] - t * dx, y - a[1] - t * dy) <= r
+        }
+        let kept = strokes.filter { s in !s.indices.contains { near(s[max(0, $0 - 1)], s[$0]) } }
+        if kept.count != strokes.count { strokes = kept; erased = true }
     }
 
     func undo() { guard !strokes.isEmpty else { return }; strokes.removeLast(); onChange(strokes) }

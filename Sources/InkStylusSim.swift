@@ -21,6 +21,15 @@ enum InkStylusSim {
         return NSEvent(cgEvent: e)!
     }
 
+    /// Le stylet approche de la tablette, pointe ou gomme (`eraser`), ou s'en éloigne (`enter` faux).
+    static func proximity(eraser: Bool, enter: Bool = true) -> NSEvent {
+        let e = CGEvent(source: nil)!
+        e.type = .tabletProximity
+        e.setIntegerValueField(.tabletProximityEventPointerType, value: eraser ? 3 : 1)   // 1 = pointe, 3 = gomme
+        e.setIntegerValueField(.tabletProximityEventEnterProximity, value: enter ? 1 : 0)
+        return NSEvent(cgEvent: e)!
+    }
+
     /// Trace un trait de `n` points le long de `path` (0…1 → coordonnées de la vue).
     @MainActor static func stroke(_ v: InkPadView, _ pen: Pen, n: Int, spin: Bool = false, path: (Double) -> CGPoint) {
         func ev(_ t: CGEventType, _ u: Double) -> NSEvent { event(t, v.convert(path(u), to: nil), t == .leftMouseUp ? 0 : pen.force(u), pen.tilt) }
@@ -56,6 +65,19 @@ enum InkStylusSim {
         v.strokes = []; got = []
         stroke(v, pens[1], n: 6000) { CGPoint(x: 20 + 260 * $0, y: 150 + 60 * sin($0 * 40)) }
         check("trait interminable borné à 4000 points (\(got.first?.count ?? 0))", got.first?.count == 4000)
+
+        v.strokes = []; got = []
+        stroke(v, pens[0], n: 30) { CGPoint(x: 40 + 200 * $0, y: 80) }
+        stroke(v, pens[0], n: 30) { CGPoint(x: 40 + 200 * $0, y: 220) }
+        InkPadView.proximity(proximity(eraser: true))
+        stroke(v, pens[0], n: 30) { CGPoint(x: 140, y: 40 + 80 * $0) }        // croise le premier trait seulement
+        check("gomme : le trait touché disparaît, l'autre reste (\(got.count))", got.count == 1 && (got.first?.first?[1] ?? -1) > 0)
+        stroke(v, pens[0], n: 30) { CGPoint(x: 20 + 30 * $0, y: 20) }
+        check("gomme dans le vide : rien ne change, rien n'est écrit", got.count == 1 && v.strokes.count == 1)
+        InkPadView.proximity(proximity(eraser: true, enter: false))
+        InkPadView.proximity(proximity(eraser: false))
+        stroke(v, pens[0], n: 30) { CGPoint(x: 40 + 200 * $0, y: 150) }
+        check("stylet remis à l'endroit : il écrit de nouveau (\(got.count))", got.count == 2)
 
         // Fluidité dans la feuille complète : un stylet envoie un point toutes les 4 à 8 ms.
         UserDefaults.standard.set(0, forKey: "inkLayout")

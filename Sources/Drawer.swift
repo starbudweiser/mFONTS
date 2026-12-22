@@ -242,7 +242,7 @@ struct FindDrawer: View {
     func tabButton(_ i: Int, _ key: String, badge: Int = 0) -> some View {
         HStack(spacing: 6) {
             Text(L.t(key))
-            if badge > 0 { Text("\(badge)").font(.system(size: 10.5, weight: .bold)).padding(.horizontal, 6).padding(.vertical, 1).background(Theme.acc, in: Capsule()).foregroundStyle(.white) }
+            if badge > 0 { Text("\(badge)").font(.system(size: 10.5, weight: .bold)).padding(.horizontal, 6).padding(.vertical, 1).background(Theme.acc, in: Capsule()).foregroundStyle(Theme.onAcc) }
         }
         .font(.system(size: 13)).frame(maxWidth: .infinity).padding(.vertical, 6)
         .foregroundStyle(tab == i ? Theme.selText : Theme.t2)

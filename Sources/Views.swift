@@ -5,9 +5,11 @@ import UniformTypeIdentifiers
 
 enum Theme {
     static let acc = dyn(0x2c9ed6, 0x0369a1)
+    /// Texte sur un aplat d'accent : presque noir sur le bleu clair du sombre (6,2:1), blanc sur le bleu foncé du clair.
+    static let onAcc = dyn(0x06131c, 0xffffff)
     /// Ligne ou onglet choisi : aplat d'accent en sombre, ligne choisie neutre sur le sable.
     static let selFill = dyn(0x2c9ed6, 0xdbcdae)
-    static let selText = dyn(0xffffff, 0x2b2619)
+    static let selText = dyn(0x06131c, 0x2b2619)
     /// Puce active : voile d'accent en sombre, ligne choisie sur le sable.
     static let onFill = Color(nsColor: NSColor(name: nil) { a in
         a.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? NSColor(srgbRed: 0x2C / 255, green: 0x9E / 255, blue: 0xD6 / 255, alpha: 0.18)

@@ -36,7 +36,7 @@ private struct HealthButton: ButtonStyle {
     @Environment(\.isEnabled) private var enabled
     func makeBody(configuration c: Configuration) -> some View {
         c.label.font(.system(size: small ? 12 : 13, weight: .medium)).lineLimit(1).fixedSize()
-            .foregroundStyle(primary ? Color.white : red ? Theme.bad : Theme.text)
+            .foregroundStyle(primary ? Theme.onAcc : red ? Theme.bad : Theme.text)
             .padding(.horizontal, small ? 10 : 12).frame(height: small ? 24 : 28)
             .background(primary ? Theme.acc : Theme.ctl, in: RoundedRectangle(cornerRadius: Theme.r))
             .opacity(enabled ? (c.isPressed ? 0.75 : 1) : 0.4)
@@ -58,7 +58,7 @@ private struct Check: View {
     var body: some View {
         RoundedRectangle(cornerRadius: 4).fill(on ? Theme.acc : .clear)
             .overlay(RoundedRectangle(cornerRadius: 4).strokeBorder(on ? Theme.acc : Theme.t2, lineWidth: 1))
-            .overlay { if on { Image(systemName: "checkmark").font(.system(size: 9, weight: .bold)).foregroundStyle(.white) } }
+            .overlay { if on { Image(systemName: "checkmark").font(.system(size: 9, weight: .bold)).foregroundStyle(Theme.onAcc) } }
             .frame(width: 16, height: 16)
     }
 }
@@ -130,8 +130,8 @@ struct HealthSidebarRow: View {
                 Spacer(minLength: 0)
                 if problems > 0 {
                     Text(problems.formatted()).font(.system(size: 12.5, weight: .semibold)).monospacedDigit()
-                        .foregroundStyle(on ? Color.white : Theme.warn).padding(.horizontal, 7).frame(height: 18)
-                        .background(on ? Color.white.opacity(0.25) : Theme.warn.opacity(0.18), in: RoundedRectangle(cornerRadius: Theme.r))
+                        .foregroundStyle(on ? Theme.selText : Theme.warn).padding(.horizontal, 7).frame(height: 18)
+                        .background(on ? Theme.selText.opacity(0.18) : Theme.warn.opacity(0.18), in: RoundedRectangle(cornerRadius: Theme.r))
                 }
             }
             .padding(.horizontal, 9).frame(height: 34)

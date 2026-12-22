@@ -272,7 +272,7 @@ struct ABtn: ButtonStyle {
     @Environment(\.isEnabled) private var enabled
     func makeBody(configuration c: Configuration) -> some View {
         c.label.font(.system(size: 13, weight: .semibold)).lineLimit(1).fixedSize()
-            .foregroundStyle(!enabled ? Theme.t2 : kind == 1 ? Color.white : kind == 2 ? A.actionText : Theme.text)
+            .foregroundStyle(!enabled ? Theme.t2 : kind == 1 ? Theme.onAcc : kind == 2 ? A.actionText : Theme.text)
             .padding(.horizontal, 14).frame(height: 28)
             // Désactivé : surface neutre plutôt qu'une couleur éteinte (l'ambre atténué vire au brun sur le fond sombre).
             .background(!enabled || kind == 0 ? Theme.ctl : kind == 1 ? Theme.acc : A.action, in: RoundedRectangle(cornerRadius: Theme.r))

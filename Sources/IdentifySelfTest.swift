@@ -52,7 +52,10 @@ enum IdentifySelfTest {
             for (i, l) in m.lines.enumerated() { print("ligne \(i + 1)", Int(l.band.minY), "–", Int(l.band.maxY), "liée", l.connected, "lettres", l.glyphs.map { "\($0.char)\(Int(l.displayRect($0).height))" }.joined(separator: " ")) }
             if let out = ProcessInfo.processInfo.environment["FM_SHOT"] {
                 _ = NSApplication.shared; NSApp.appearance = NSAppearance(named: .darkAqua)
-                shot(URL(fileURLWithPath: out), .dark)
+                let env = ProcessInfo.processInfo.environment
+                if let pk = env["FM_PICK"], let h = m.hits.first(where: { $0.face.name.localizedCaseInsensitiveContains(pk) }) { m.pick(h.id) }
+                if let li = env["FM_LINE"].flatMap(Int.init), m.lines.indices.contains(li) { m.lineIndex = li; wait { m.phase == .done } }
+                shot(URL(fileURLWithPath: out), .dark, w: CGFloat(env["FM_W"].flatMap(Double.init) ?? 1010), h: CGFloat(env["FM_H"].flatMap(Double.init) ?? 740))
             }
             return
         }
@@ -290,9 +293,9 @@ enum IdentifySelfTest {
         }
     }
 
-    static func shot(_ url: URL, _ scheme: ColorScheme) {
-        let v = IdentifyDrawer(isPresented: .constant(true)).frame(width: 1010, height: 740).environment(\.colorScheme, scheme)
-        let host = NSHostingView(rootView: v); host.frame = NSRect(x: 0, y: 0, width: 1010, height: 740)
+    static func shot(_ url: URL, _ scheme: ColorScheme, w W: CGFloat = 1010, h H: CGFloat = 740) {
+        let v = IdentifyDrawer(isPresented: .constant(true)).frame(width: W, height: H).environment(\.colorScheme, scheme)
+        let host = NSHostingView(rootView: v); host.frame = NSRect(x: 0, y: 0, width: W, height: H)
         let w = NSWindow(contentRect: host.frame, styleMask: [.borderless], backing: .buffered, defer: false)
         w.appearance = NSApp.appearance; w.contentView = host; w.layoutIfNeeded()
         RunLoop.main.run(until: Date().addingTimeInterval(1.5))

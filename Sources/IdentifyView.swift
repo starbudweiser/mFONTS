@@ -476,9 +476,24 @@ enum FMDraw {
         guard let unit = FMFine2.prepare(font, capMode: l.capMode),
               let ctx = CGContext(data: nil, width: Int(size.width), height: Int(size.height), bitsPerComponent: 8, bytesPerRow: 0,
                                   space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+        ctx.setFillColor(gray: 0, alpha: 1)
+        // Écriture liée : la découpe en lettres est fausse, le mot entier est posé dans la zone lue (même largeur, proportions de la police).
+        if l.connected {
+            let r = l.band.isNull ? l.box : l.band
+            let ln = CTLineCreateWithAttributedString(NSAttributedString(string: l.text, attributes: [kCTFontAttributeName as NSAttributedString.Key: font]))
+            let ib = CTLineGetImageBounds(ln, ctx)
+            if ib.width > 1, ib.height > 1, r.width > 1, r.height > 1 {
+                let k = min(r.width / ib.width, r.height * 1.15 / ib.height)
+                ctx.translateBy(x: r.midX, y: size.height - r.midY); ctx.scaleBy(x: k, y: k); ctx.translateBy(x: -ib.midX, y: -ib.midY)
+                ctx.textPosition = .zero; CTLineDraw(ln, ctx)
+                guard let cg = ctx.makeImage() else { return nil }
+                let im = NSImage(cgImage: cg, size: size); im.isTemplate = true
+                return im
+            }
+            ctx.setFillColor(gray: 0, alpha: 1)
+        }
         let k = l.unit / unit
         let ang = atan2(-l.baseDir.dy, l.baseDir.dx)
-        ctx.setFillColor(gray: 0, alpha: 1)
         for gl in l.glyphs {
             var u = Array(String(gl.char).utf16), g = [CGGlyph](repeating: 0, count: u.count)
             guard CTFontGetGlyphsForCharacters(font, &u, &g, u.count), g[0] != 0, let path = CTFontCreatePathForGlyph(font, g[0], nil) else { continue }
@@ -721,6 +736,10 @@ private struct Hero: View {
     @State var over: NSImage?
     @State var showLetters = false
     var body: some View {
+        GeometryReader { g in content(width: g.size.width).frame(width: g.size.width, height: g.size.height, alignment: .topLeading) }
+    }
+
+    func content(width: CGFloat) -> some View {
         VStack(alignment: .leading, spacing: 12) {
             if m.lines.count > 1 {
                 FlowLayout(spacing: 6) {
@@ -729,7 +748,7 @@ private struct Hero: View {
                     }
                 }
             }
-            Stage(original: original, over: over)
+            Stage(original: original, over: over, width: width)
             if let l = m.line {
                 Text(L.t("idf.text")).font(.system(size: 14, weight: .semibold))
                 HStack(spacing: 10) {
@@ -768,14 +787,19 @@ private struct Hero: View {
 private struct Stage: View {
     let original: Bool
     let over: NSImage?
+    let width: CGFloat
     @ObservedObject var m = IdentifyModel.shared
     var body: some View {
         if let img = m.image {
-            Color.clear.aspectRatio(CGFloat(img.width) / CGFloat(max(img.height, 1)), contentMode: .fit).frame(maxWidth: .infinity, maxHeight: 520)
+            // Taille calculée d'avance (largeur disponible, 520 px de haut au plus) : l'image garde ses proportions quelle que soit la fenêtre.
+            let ar = CGFloat(img.width) / CGFloat(max(img.height, 1))
+            let w = max(1, min(width, 520 * ar)), h = w / ar
+            // L'image elle-même donne la taille (ajustée, sans déformation) ; l'incrustation se superpose à ce rectangle exact.
+            Image(nsImage: NSImage(cgImage: img, size: NSSize(width: img.width, height: img.height))).resizable()
+                .frame(width: w, height: h)
                 .overlay { GeometryReader { g in
                     let k = g.size.width / CGFloat(max(img.width, 1))
                     ZStack(alignment: .topLeading) {
-                        Image(nsImage: NSImage(cgImage: img, size: NSSize(width: img.width, height: img.height))).resizable().frame(width: g.size.width, height: g.size.height)
                         if !original, let over {
                             Image(nsImage: over).resizable().renderingMode(.template).foregroundStyle(Color(red: 0.05, green: 0.42, blue: 0.7).opacity(0.7)).frame(width: g.size.width, height: g.size.height)
                         }
@@ -787,6 +811,7 @@ private struct Stage: View {
                     }
                 } }
                 .clipShape(RoundedRectangle(cornerRadius: 12))
+                .frame(maxWidth: .infinity)
         }
     }
 }
@@ -839,19 +864,19 @@ private struct HitRow: View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 10) {
                 Text("\(rank)").font(.system(size: 14, weight: .bold)).foregroundStyle(chosen ? IdfColors.chosenText : IdfColors.sub).frame(width: 22)
-                Text(hit.face.name).font(.system(size: 16, weight: .semibold)).lineLimit(1)
+                Text(hit.face.name).font(.system(size: 16, weight: .semibold)).lineLimit(2).fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 6)
                 ScoreBar(value: hit.similarity)
             }
             FontSample(face: hit.face, text: m.preview.isEmpty ? (m.line?.text ?? "") : m.preview, height: 44).padding(.leading, 32)
-            HStack(spacing: 8) {
-                SrcBadge(face: hit.face)
-                Spacer(minLength: 0)
-                if chosen {
-                    Button(L.t("idf.detail")) { onDetail() }.buttonStyle(IdfButton())
-                    HitAction(face: hit.face)
-                }
-            }.padding(.leading, 32)
+            HStack(spacing: 8) { SrcBadge(face: hit.face); Spacer(minLength: 0) }.padding(.leading, 32)
+            if chosen {
+                HStack(spacing: 8) {
+                    Spacer(minLength: 0)
+                    Button(L.t("idf.detail")) { onDetail() }.buttonStyle(IdfButton()).lineLimit(1).fixedSize()
+                    HitAction(face: hit.face).lineLimit(1).fixedSize()
+                }.padding(.leading, 32)
+            }
         }
         .foregroundStyle(chosen ? IdfColors.chosenText : Theme.text)
         .padding(14).frame(maxWidth: .infinity, alignment: .leading)

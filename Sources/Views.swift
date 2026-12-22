@@ -221,12 +221,12 @@ struct MainView: View {
     }
 
     var toolbar: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: 6) {
             icon("chevron.left", enabled: cat.canBack, help: L.t("tb.back")) { cat.go(-1) }
             icon("chevron.right", enabled: cat.canForward, help: L.t("tb.forward")) { cat.go(1) }
             Button { showSize.toggle() } label: {
                 HStack(spacing: 6) {
-                    Text("Aa").font(.system(size: 12, weight: .semibold))
+                    Text("Aa").font(.system(size: 12, weight: .semibold)).fixedSize()
                     Text("\(Int(scale))").font(.system(size: 12)).monospacedDigit().frame(width: 28, alignment: .leading)
                 }.foregroundStyle(showSize ? Theme.acc : Theme.t2)
                 .padding(.horizontal, 10).padding(.vertical, 5)
@@ -248,19 +248,19 @@ struct MainView: View {
                 ForEach(["document", "alphabet", "pangram", "name", "custom"], id: \.self) { m in
                     Button { mode = m } label: { if mode == m { Label(L.t("doc." + m), systemImage: "checkmark") } else { Text(L.t("doc." + m)) } }
                 }
-            } label: { HStack(spacing: 6) { Image(systemName: "doc.text"); Text(L.t("doc." + mode)) } }
+            } label: { HStack(spacing: 6) { Image(systemName: "doc.text"); Text(L.t("doc." + mode)).lineLimit(1).truncationMode(.tail).frame(maxWidth: 86, alignment: .leading) } }
                 .menuStyle(.borderlessButton).fixedSize()
                 .padding(.horizontal, 10).padding(.vertical, 5).background(Theme.ctl, in: RoundedRectangle(cornerRadius: Theme.r))
             if mode == "custom" {
                 TextField(L.t("tb.preview"), text: $previewText).textFieldStyle(.plain).padding(.horizontal, 10).padding(.vertical, 6)
-                    .frame(width: 190).background(Theme.ctl, in: RoundedRectangle(cornerRadius: Theme.r))
+                    .frame(minWidth: 80, idealWidth: 190, maxWidth: 190).background(Theme.ctl, in: RoundedRectangle(cornerRadius: Theme.r))
             }
             Spacer(minLength: 8)
             if searching || !cat.search.isEmpty {
                 HStack(spacing: 6) { Image(systemName: "magnifyingglass").foregroundStyle(Theme.t2)
                     TextField(L.t("tb.search"), text: $cat.search).textFieldStyle(.plain).focused($searchFocus)
                     Button { cat.search = ""; searching = false } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(Theme.t2) }.buttonStyle(.plain) }
-                    .padding(.horizontal, 10).padding(.vertical, 6).frame(width: 220).background(Theme.ctl, in: RoundedRectangle(cornerRadius: Theme.r))
+                    .padding(.horizontal, 10).padding(.vertical, 6).frame(minWidth: 110, idealWidth: 220, maxWidth: 220).background(Theme.ctl, in: RoundedRectangle(cornerRadius: Theme.r))
             }
             icon("magnifyingglass", on: searching, help: L.t("tb.search")) { searching.toggle(); if searching { DispatchQueue.main.async { searchFocus = true } } }
             icon("line.3.horizontal.decrease", on: showFilters || cat.filtersActive, help: L.t("tb.filter")) { showFilters.toggle() }
@@ -280,7 +280,7 @@ struct MainView: View {
             icon("gearshape", help: L.t("menu.settings")) { AppDelegate.shared.showSettings() }
             Button(L.t("tb.import")) { showImport = true }.fixedSize()
             Button(L.t("tb.add")) { addFonts() }.buttonStyle(.borderedProminent).tint(Theme.acc).fixedSize()
-        }.padding(.horizontal, 14).frame(height: 52)
+        }.padding(.horizontal, 12).frame(height: 52)
         .background(Theme.chrome)
     }
 

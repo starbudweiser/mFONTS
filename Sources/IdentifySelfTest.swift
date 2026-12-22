@@ -46,6 +46,8 @@ enum IdentifySelfTest {
             print("avant l'IA :", m.lines.map(\.text), "→", m.hits.prefix(4).map(\.face.name))
             wait { m.aiState == .done || { if case .failed = m.aiState { return true }; return false }() }
             RunLoop.main.run(until: Date().addingTimeInterval(8))
+            wait { m.webState != .loading }
+            print("web :", m.webState, m.web.map { "\($0.similarity) \($0.name) \($0.url?.host ?? "—")" })
             print("après l'IA :", m.lines.map(\.text), "→", m.hits.prefix(6).map { String(format: "%.2f %@", $0.distance, $0.face.name) })
             print("IA :", m.ai.prefix(4).map { "\($0.confidence) % \($0.name)" }, m.aiState)
             print("catégorie IA :", m.aiCategory ?? "nil", m.ai.map(\.category), "classes :", m.hits.prefix(8).map { "\($0.face.name)=\($0.face.scriptKind)" })
@@ -55,6 +57,22 @@ enum IdentifySelfTest {
                 let env = ProcessInfo.processInfo.environment
                 if let pk = env["FM_PICK"], let h = m.hits.first(where: { $0.face.name.localizedCaseInsensitiveContains(pk) }) { m.pick(h.id) }
                 if let li = env["FM_LINE"].flatMap(Int.init), m.lines.indices.contains(li) { m.lineIndex = li; wait { m.phase == .done } }
+                if env["FM_WAIT"] != nil { m.aiState = .loading; m.webState = .loading }   // capture de l'attente
+                if let u = env["FM_PAGE"] { m.page = Portal(id: "web", name: "Mrs Saint Delafield", url: u, kind: "web", license: "mixed") }
+                if env["FM_WEBALL"] != nil {   // chaque résultat web réel : l'aperçu se charge-t-il, sans rien installer ?
+                    RemoteCatalog.shared.load(); wait { !RemoteCatalog.shared.families.isEmpty }
+                    let before = Catalog.shared.fonts.count
+                    for f in m.web { m.showWeb(f.name); let t = Date().addingTimeInterval(20); while m.webShownFont == nil && m.webShown != nil && Date() < t { RunLoop.main.run(until: Date().addingTimeInterval(0.1)) }
+                        print("aperçu", f.name, ":", m.webShownFont != nil ? "oui" : "non") }
+                    if let f = m.web.first { m.showWeb(f.name); wait { m.webShownFont != nil } }
+                    print("rien installé :", Catalog.shared.fonts.count == before)
+                }
+                if let n = env["FM_WEBSHOW"] {
+                    RemoteCatalog.shared.load()
+                    wait { !RemoteCatalog.shared.families.isEmpty }
+                    m.webState = .done; m.web = [FMWebFont(name: n, foundry: "Sudtipos", url: URL(string: "https://fonts.google.com"), free: true, similarity: 78, why: "Signature fine")]
+                    m.showWeb(n); wait { m.webShownFont != nil }; print("aperçu web :", m.webShownFont != nil)
+                }
                 shot(URL(fileURLWithPath: out), .dark, w: CGFloat(env["FM_W"].flatMap(Double.init) ?? 1010), h: CGFloat(env["FM_H"].flatMap(Double.init) ?? 740))
             }
             return

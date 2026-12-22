@@ -313,6 +313,7 @@ struct AtelierView: View {
     @State private var sample = L.t("ate.preview")
     @State private var dropping = false
     @State private var savingPDF = false
+    @State var writing = false
 
     var body: some View {
         VStack(spacing: 0) {
@@ -345,6 +346,7 @@ struct AtelierView: View {
             bottomBar
         }
         .background(Theme.bg)
+        .sheet(isPresented: $writing) { InkCaptureView(shown: $writing) }
         .sheet(isPresented: $savingPDF) { SavePDFSheet(shown: $savingPDF).presentationBackground(Theme.bg) }
         .onAppear {
             // La liaison ne démarre qu'à l'ouverture de l'Atelier : pas de demande d'autorisation réseau ou Bluetooth sans raison.
@@ -376,6 +378,12 @@ struct AtelierView: View {
                         Text(L.t("ate.tablet.text")).foregroundStyle(Theme.t2).fixedSize(horizontal: false, vertical: true)
                         Spacer(minLength: 0)
                         PlumeLinkCard().padding(10).background(Theme.bg, in: RoundedRectangle(cornerRadius: Theme.r))
+                    }
+                    card(fill: true) {
+                        title("scribble.variable", L.t("ink.card.title"))
+                        Text(L.t("ink.card.text")).foregroundStyle(Theme.t2).fixedSize(horizontal: false, vertical: true)
+                        Spacer(minLength: 0)
+                        HStack { Spacer(); Button(L.t("ink.card.open")) { writing = true }.buttonStyle(ABtn(kind: 1)) }
                     }
                 }.fixedSize(horizontal: false, vertical: true)
                 // Ce qui est arrivé : une place par page, et la zone de dépôt.

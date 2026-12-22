@@ -58,6 +58,34 @@ final class IdentifyModel: ObservableObject {
     private var rawLines: [FMLine] = []
     private var memUsed: [Int: [FMMemory.Used]] = [:]
     var memoryApplied: Bool { memUsed[lineIndex] != nil }
+
+    /// Police trouvée sur le web et posée sur l'image sans être installée.
+    @Published var webShown: String?
+    @Published private(set) var webShownFont: CTFont?
+
+    /// Aperçu en superposition d'une police gratuite trouvée sur le web : le fichier est chargé en mémoire, rien n'est installé.
+    func showWeb(_ name: String) {
+        if webShown == name { webShown = nil; webShownFont = nil; return }
+        webShown = name; webShownFont = nil
+        Task {
+            var f: CTFont?
+            if let face = FMIndex.shared.faces(named: name).first { f = await FMIndex.shared.font(face, size: 100) }
+            if f == nil, let fam = RemoteCatalog.shared.families.first(where: { $0.name.caseInsensitiveCompare(name) == .orderedSame }), let u = fam.preview,
+               u.scheme == "https", let (d, r) = try? await URLSession.shared.data(from: u), (r as? HTTPURLResponse)?.statusCode == 200, d.count < 20_000_000,
+               let desc = CTFontManagerCreateFontDescriptorFromData(d as CFData) { f = CTFontCreateWithFontDescriptor(desc, 100, nil) }
+            guard self.webShown == name else { return }
+            if let f { self.webShownFont = f } else { self.webShown = nil }
+        }
+    }
+
+    /// Page web ouverte par-dessus la recherche (panneau glissant refermable).
+    @Published var page: Portal?
+
+    /// Polices trouvées sur le web quand rien ne ressemble en local.
+    @Published var web: [FMWebFont] = []
+    @Published var webState: AIState = .idle
+    /// Meilleur score local en dessous duquel la recherche web part d'elle-même (avis de l'IA activé).
+    static let webThreshold = 70
     /// Change quand la mémoire apprend ou s'efface, pour rafraîchir ses compteurs.
     @Published var memTick = 0
     @Published var compared = 0
@@ -65,7 +93,7 @@ final class IdentifyModel: ObservableObject {
     @Published var selected: String?
     /// Vrai quand l'utilisateur a choisi une police lui-même : le classement ne la remplace plus par la première.
     var userPicked = false
-    func pick(_ id: String) { selected = id; userPicked = true }
+    func pick(_ id: String) { selected = id; userPicked = true; webShown = nil; webShownFont = nil }
     @Published var view: View3 = .list
     @Published var filter = 0
     @Published var excluded: Set<Int> = []
@@ -118,7 +146,7 @@ final class IdentifyModel: ObservableObject {
         let my = job
         let gate = self.gate
         let img = Self.capped(source)
-        image = img; lines = []; hits = []; excluded = []; ai = []; aiState = .idle; selected = nil; userPicked = false; lineIndex = 0; view = .list
+        image = img; lines = []; hits = []; excluded = []; ai = []; aiState = .idle; selected = nil; userPicked = false; lineIndex = 0; view = .list; web = []; webState = .idle
         readTexts = []; memFixed = []; rawLines = []; memUsed = [:]
         phase = .reading
         FMIndex.shared.prepare()
@@ -162,7 +190,7 @@ final class IdentifyModel: ObservableObject {
     /// Ordre de lecture : de haut en bas, d'après le cadre de Vision (les boîtes de lettres se chevauchent quand deux lignes se touchent).
     nonisolated static func top(_ l: FMLine) -> CGFloat { l.band.isNull ? l.box.midY : l.band.midY }
 
-    func reset() { job += 1; phase = .empty; image = nil; lines = []; hits = []; ai = []; aiState = .idle }
+    func reset() { page = nil; webShown = nil; webShownFont = nil; job += 1; phase = .empty; image = nil; lines = []; hits = []; ai = []; aiState = .idle; web = []; webState = .idle }
 
     func paste() {
         let pb = NSPasteboard.general
@@ -249,6 +277,7 @@ final class IdentifyModel: ObservableObject {
                 if !self.userPicked || !r.hits.contains(where: { $0.id == self.selected }) { self.selected = r.hits.first?.id }
                 self.phase = .done
                 self.mergeAI()
+                self.autoSearchWeb()
             } }
         }
     }
@@ -315,7 +344,29 @@ final class IdentifyModel: ObservableObject {
                 self.ai = a.fonts; self.aiState = .done
                 self.applyTranscription(a.lines)
                 self.mergeAI()
-            } catch { self.aiState = .failed(error.localizedDescription) }
+                self.autoSearchWeb()
+            } catch { self.aiState = .failed(error.localizedDescription); self.autoSearchWeb() }
+        }
+    }
+
+    /// Une fois par image, quand la lecture et l'avis de l'IA sont finis et que rien de local ne ressemble assez.
+    func autoSearchWeb() {
+        guard aiOn, FMWeb.available, webState == .idle, aiState != .loading, phase == .done, let best = hits.map(\.similarity).max(),
+              best < Self.webThreshold else { return }
+        searchWeb()
+    }
+
+    func searchWeb() {
+        guard let img = image, FMWeb.available, webState != .loading else { return }
+        webState = .loading; web = []
+        RemoteCatalog.shared.load()   // pour proposer « Installer » si la police trouvée est dans un catalogue gratuit
+        let my = job, local = hits.prefix(4).map(\.face.name)
+        Task {
+            do {
+                let r = try await FMWeb.search(img, local: local)
+                guard my == self.job else { return }
+                self.web = r; self.webState = .done
+            } catch { if my == self.job { self.webState = .failed(error.localizedDescription) } }
         }
     }
 
@@ -429,7 +480,7 @@ final class IdentifyModel: ObservableObject {
             let f = FileManager.default.temporaryDirectory.appendingPathComponent("mfonts-identifier.png")
             try? png.write(to: f); IdentifyBridge.pendingUpload = f
         }
-        NotificationCenter.default.post(name: .openIdentifySite, object: p)
+        page = p
     }
 }
 
@@ -591,7 +642,7 @@ struct IdentifyDrawer: View {
                 Button { withAnimation(.easeOut(duration: 0.25)) { isPresented = false } } label: {
                     Image(systemName: "xmark").font(.system(size: 13, weight: .semibold)).foregroundStyle(IdfColors.sub).frame(width: 36, height: 36)
                         .background(Theme.ctl, in: RoundedRectangle(cornerRadius: Theme.r))
-                }.buttonStyle(.plain).keyboardShortcut(.escape, modifiers: [])
+                }.buttonStyle(.plain).keyboardShortcut(.escape, modifiers: []).disabled(m.page != nil)   // Échap ferme d'abord la page
             }.padding(.horizontal, 20).frame(height: 58)
             IndexBanner().padding(.horizontal, 20)
             Group {
@@ -605,11 +656,59 @@ struct IdentifyDrawer: View {
         }
         .background(Theme.bg)
         .onDrop(of: [.image, .fileURL, .url], isTargeted: $hover) { m.drop($0) }
+        .overlay {
+            GeometryReader { g in
+                ZStack(alignment: .trailing) {
+                    if let p = m.page {
+                        // Un clic à côté referme la page.
+                        Color.black.opacity(0.35).contentShape(Rectangle()).onTapGesture { m.page = nil }.transition(.opacity)
+                        WebPanel(portal: p).frame(width: min(g.size.width - 60, max(560, g.size.width * 0.66))).id(p.url).transition(.move(edge: .trailing))
+                    }
+                }.frame(width: g.size.width, height: g.size.height, alignment: .trailing)
+            }.animation(.easeOut(duration: 0.25), value: m.page)
+        }
         .onAppear {
             FMIndex.shared.prepare()
             if m.sources.contains("gf") { if RemoteCatalog.shared.families.isEmpty { RemoteCatalog.shared.load() }; FMIndex.shared.syncCloud() }
         }
         .onReceive(RemoteCatalog.shared.$families) { f in if !f.isEmpty && m.sources.contains("gf") { FMIndex.shared.syncCloud() } }
+    }
+}
+
+/// Panneau web minimal : la page, précédent, fermer. La recherche reste dessous, intacte.
+private struct WebPanel: View {
+    let portal: Portal
+    @StateObject var web = WebHandle()
+    @ObservedObject var dl = Downloads.shared
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 10) {
+                Button { web.web?.goBack() } label: { Image(systemName: "chevron.left") }.buttonStyle(IdfButton()).disabled(!web.canBack).opacity(web.canBack ? 1 : 0.4)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(portal.name).font(.system(size: 15, weight: .semibold)).lineLimit(1)
+                    Text(web.address.isEmpty ? portal.host : web.address).font(.system(size: 13)).foregroundStyle(IdfColors.sub).lineLimit(1).truncationMode(.middle)
+                }
+                Spacer(minLength: 8)
+                Button { IdentifyModel.shared.page = nil } label: {
+                    Image(systemName: "xmark").font(.system(size: 13, weight: .semibold)).frame(width: 36, height: 36).background(Theme.ctl, in: RoundedRectangle(cornerRadius: Theme.r))
+                }.buttonStyle(.plain).keyboardShortcut(.escape, modifiers: [])
+            }.padding(.horizontal, 14).frame(height: 58)
+            if let u = URL(string: portal.url) {
+                PortalWebView(url: u, portalID: portal.id, handle: web) { file, host in dl.caught = (file, host) }
+            }
+            if let c = dl.caught {
+                HStack(spacing: 10) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(L.t("find.web.detected", c.file.lastPathComponent)).font(.system(size: 14, weight: .semibold)).lineLimit(2)
+                        Text(L.t("find.web.license")).font(.system(size: 13)).foregroundStyle(IdfColors.sub).fixedSize(horizontal: false, vertical: true)
+                    }
+                    Spacer(minLength: 8)
+                    Button(L.t("find.web.ignore")) { dl.caught = nil }.buttonStyle(IdfButton()).fixedSize()
+                    Button(L.t("find.web.install")) { dl.installCaught(c.file, host: c.host) }.buttonStyle(IdfButton(primary: true)).fixedSize()
+                }.padding(14)
+            }
+        }
+        .background(Theme.card)
     }
 }
 
@@ -775,10 +874,13 @@ private struct Hero: View {
             }
             Spacer(minLength: 0)
         }
-        .task(id: (m.current?.id ?? "") + (m.line?.text ?? "") + "\(m.excluded.count)") { await draw() }
+        .task(id: (m.current?.id ?? "") + (m.line?.text ?? "") + "\(m.excluded.count)" + (m.webShownFont == nil ? "" : m.webShown ?? "")) { await draw() }
     }
 
     func draw() async {
+        if let f = m.webShownFont, let img = m.image, let l = m.effectiveLine {
+            over = FMDraw.overlay(l, font: f, size: CGSize(width: img.width, height: img.height)); return
+        }
         guard let h = m.current, let img = m.image, let l = m.effectiveLine, let f = await FMIndex.shared.font(h.face, size: 100) else { over = nil; return }
         over = FMDraw.overlay(l, font: f, size: CGSize(width: img.width, height: img.height))
     }
@@ -834,14 +936,15 @@ private struct ListColumn: View {
                 }
             }
             AIStrip()
+            WebStrip()
             if m.phase == .ranking && m.hits.isEmpty { Progressing(text: L.t("idf.comparing")) }
             else if m.shown.isEmpty { Text(L.t("idf.empty.filter")).foregroundStyle(IdfColors.sub).frame(maxWidth: .infinity, maxHeight: .infinity) }
             else {
                 ScrollViewReader { proxy in
                     ScrollView {
-                        LazyVStack(spacing: 8) {
+                        LazyVStack(spacing: 2) {
                             ForEach(Array(m.shown.prefix(30).enumerated()), id: \.element.id) { i, h in
-                                HitRow(rank: i + 1, hit: h, chosen: m.current?.id == h.id, onDetail: { detail = true }).id(h.id)
+                                HitRow(rank: i + 1, hit: h, chosen: m.webShown == nil && m.current?.id == h.id, onDetail: { detail = true }).id(h.id)
                             }
                         }
                     }
@@ -861,27 +964,117 @@ private struct HitRow: View {
     let onDetail: () -> Void
     @ObservedObject var m = IdentifyModel.shared
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 10) {
-                Text("\(rank)").font(.system(size: 14, weight: .bold)).foregroundStyle(chosen ? IdfColors.chosenText : IdfColors.sub).frame(width: 22)
-                Text(hit.face.name).font(.system(size: 16, weight: .semibold)).lineLimit(2).fixedSize(horizontal: false, vertical: true)
+        VStack(alignment: .leading, spacing: 2) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Text("\(rank)").font(.system(size: 13)).foregroundStyle(chosen ? IdfColors.chosenText : IdfColors.sub).frame(width: 20)
+                Text(hit.face.name).font(.system(size: 14, weight: .semibold)).lineLimit(2).fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 6)
                 ScoreBar(value: hit.similarity)
             }
-            FontSample(face: hit.face, text: m.preview.isEmpty ? (m.line?.text ?? "") : m.preview, height: 44).padding(.leading, 32)
-            HStack(spacing: 8) { SrcBadge(face: hit.face); Spacer(minLength: 0) }.padding(.leading, 32)
+            FontSample(face: hit.face, text: m.preview.isEmpty ? (m.line?.text ?? "") : m.preview, height: 30).padding(.leading, 28)
             if chosen {
                 HStack(spacing: 8) {
+                    SrcBadge(face: hit.face)
                     Spacer(minLength: 0)
                     Button(L.t("idf.detail")) { onDetail() }.buttonStyle(IdfButton()).lineLimit(1).fixedSize()
                     HitAction(face: hit.face).lineLimit(1).fixedSize()
-                }.padding(.leading, 32)
+                }.padding(.leading, 28).padding(.top, 4)
             }
         }
         .foregroundStyle(chosen ? IdfColors.chosenText : Theme.text)
-        .padding(14).frame(maxWidth: .infinity, alignment: .leading)
-        .background(chosen ? IdfColors.chosen : Theme.card, in: RoundedRectangle(cornerRadius: 12))
+        .padding(.horizontal, 10).padding(.vertical, 8).frame(maxWidth: .infinity, alignment: .leading)
+        .background(chosen ? IdfColors.chosen : Color.clear, in: RoundedRectangle(cornerRadius: 8))
+        .overlay(alignment: .bottom) { if !chosen { Theme.line.frame(height: 1).padding(.leading, 38) } }
         .contentShape(Rectangle()).onTapGesture { m.pick(hit.id) }
+    }
+}
+
+/// Avancement estimé d'une analyse dont la durée réelle est inconnue : la barre ralentit et s'arrête avant la fin.
+/// Deux images par seconde suffisent, sans animation continue.
+private struct WaitBar: View {
+    let seconds: Double
+    @State private var start = Date()
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 0.5)) { t in
+            let done = min(0.95, 1 - exp(-max(0, t.date.timeIntervalSince(start)) / seconds))
+            GeometryReader { g in
+                Capsule().fill(Theme.ctl).overlay(alignment: .leading) { Capsule().fill(Theme.acc).frame(width: max(8, g.size.width * done)) }
+            }
+        }.frame(height: 6)
+    }
+}
+
+/// Recherche sur le web : bouton (ou lancement automatique), puis une ligne par police trouvée.
+private struct WebStrip: View {
+    @ObservedObject var m = IdentifyModel.shared
+    @ObservedObject var cloud = RemoteCatalog.shared
+    @State var open = true
+    var body: some View {
+        if m.aiOn && FMWeb.available && m.phase == .done {
+            VStack(alignment: .leading, spacing: 8) {
+                switch m.webState {
+                case .idle:
+                    Button(L.t("idf.web.search")) { m.searchWeb() }.buttonStyle(IdfButton())
+                case .loading:
+                    Text(L.t("idf.web.searching")).font(.system(size: 14, weight: .semibold)).fixedSize(horizontal: false, vertical: true)
+                    WaitBar(seconds: 45)
+                case .failed(let e):
+                    Text(e).font(.system(size: 14)).foregroundStyle(Theme.warn).fixedSize(horizontal: false, vertical: true)
+                    Button(L.t("idf.web.search")) { m.searchWeb() }.buttonStyle(IdfButton())
+                case .done:
+                    Button { open.toggle() } label: {
+                        HStack(spacing: 8) {
+                            Text(L.t("idf.web.title")).font(.system(size: 15, weight: .semibold))
+                            Text(m.web.first?.name ?? L.t("idf.web.none")).font(.system(size: 14)).foregroundStyle(IdfColors.sub).lineLimit(1)
+                            Spacer(minLength: 0)
+                            Image(systemName: open ? "chevron.up" : "chevron.down").font(.system(size: 11, weight: .semibold)).foregroundStyle(IdfColors.sub)
+                        }.contentShape(Rectangle())
+                    }.buttonStyle(.plain)
+                    if open && !m.web.isEmpty {
+                        ScrollView { VStack(spacing: 8) { ForEach(m.web) { WebRow(font: $0) } } }.frame(maxHeight: 250)
+                    }
+                }
+            }
+            .padding(10).frame(maxWidth: .infinity, alignment: .leading)
+            .background(m.webState == .loading ? Theme.onFill : Theme.card, in: RoundedRectangle(cornerRadius: 10))
+        }
+    }
+}
+
+private struct WebRow: View {
+    let font: FMWebFont
+    @ObservedObject var m = IdentifyModel.shared
+    @ObservedObject var cloud = RemoteCatalog.shared
+    @ObservedObject var dl = Downloads.shared
+    var body: some View {
+        let free = cloud.families.first { $0.name.caseInsensitiveCompare(font.name) == .orderedSame }
+        // Police déjà dans un catalogue gratuit de mFONTS : installable d'ici.
+        let face = FMIndex.shared.faces(named: font.name).first { $0.src == "gf" } ?? FMIndex.shared.faces(named: font.name).first { $0.src == "lib" }
+        VStack(alignment: .leading, spacing: 5) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Text(font.name).font(.system(size: 15, weight: .semibold)).fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 0)
+                Text(font.similarity, format: .number).font(.system(size: 14, weight: .semibold)).monospacedDigit().foregroundStyle(IdfColors.sub)
+            }
+            Text([font.foundry, L.t(font.free ? "idf.web.free" : "idf.web.paid")].filter { !$0.isEmpty }.joined(separator: " · "))
+                .font(.system(size: 13)).foregroundStyle(IdfColors.sub).fixedSize(horizontal: false, vertical: true)
+            if !font.why.isEmpty { Text(font.why).font(.system(size: 14)).fixedSize(horizontal: false, vertical: true) }
+            if free != nil || face != nil { Text(L.t("idf.web.preview")).font(.system(size: 13)).foregroundStyle(m.webShown == font.name ? IdfColors.chosenText : IdfColors.sub) }
+            HStack(spacing: 8) {
+                Spacer(minLength: 0)
+                if let u = font.url { Button(L.t("idf.web.open")) {
+                    IdentifyModel.shared.page = Portal(id: "web", name: font.name, url: u.absoluteString, kind: "web", license: "mixed")
+                }.buttonStyle(IdfButton()).help(u.absoluteString).fixedSize() }
+                if let face { HitAction(face: face).fixedSize() }
+                else if let free {
+                    if dl.isBusy(free.name) { Text(L.t("idf.installing")).font(.system(size: 14)).foregroundStyle(IdfColors.sub) }
+                    else { Button(L.t("idf.install")) { Downloads.shared.install(free) }.buttonStyle(IdfButton(primary: true)).fixedSize() }
+                }
+            }
+        }
+        .padding(10).background(m.webShown == font.name ? IdfColors.chosen : Theme.ctl, in: RoundedRectangle(cornerRadius: 8))
+        .foregroundStyle(m.webShown == font.name ? IdfColors.chosenText : Theme.text)
+        .contentShape(Rectangle()).onTapGesture { if free != nil || face != nil { m.showWeb(font.name) } }
     }
 }
 
@@ -895,8 +1088,7 @@ private struct AIStrip: View {
                 Button { open.toggle() } label: {
                     HStack(spacing: 8) {
                         Text(L.t("idf.ai.title")).font(.system(size: 15, weight: .semibold))
-                        if m.aiState == .loading { ProgressView().controlSize(.mini) }
-                        else if !m.ai.isEmpty {
+                        if !m.ai.isEmpty {
                             Text(m.ai.prefix(3).map(\.name).joined(separator: " · ")).font(.system(size: 14)).foregroundStyle(IdfColors.sub).lineLimit(1)
                         }
                         Spacer(minLength: 0)
@@ -904,6 +1096,7 @@ private struct AIStrip: View {
                         Image(systemName: open ? "chevron.up" : "chevron.down").font(.system(size: 11, weight: .semibold)).foregroundStyle(IdfColors.sub)
                     }.contentShape(Rectangle())
                 }.buttonStyle(.plain)
+                if m.aiState == .loading { WaitBar(seconds: 8) }
                 if case .failed(let e) = m.aiState { Text(e).font(.system(size: 14)).foregroundStyle(Theme.warn) }
                 if open && !m.ai.isEmpty {
                     FlowLayout(spacing: 6) {
@@ -920,7 +1113,7 @@ private struct AIStrip: View {
                 }
             }
             .padding(.horizontal, 14).padding(.vertical, 10).frame(maxWidth: .infinity, alignment: .leading)
-            .background(Theme.card, in: RoundedRectangle(cornerRadius: 12))
+            .background(m.aiState == .loading ? Theme.onFill : Theme.card, in: RoundedRectangle(cornerRadius: 12))
         }
     }
 }

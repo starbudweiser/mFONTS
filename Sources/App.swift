@@ -47,6 +47,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             StoreSelfTest.banner(to: URL(fileURLWithPath: CommandLine.arguments[i + 1])); NSApp.terminate(nil); return
         }
         if CommandLine.arguments.contains("--selftest-store") { StoreSelfTest.run(migrate: CommandLine.arguments.contains("--migrate")); NSApp.terminate(nil); return }
+        if let i = CommandLine.arguments.firstIndex(of: "--selftest-ink"), i + 1 < CommandLine.arguments.count {
+            InkSelfTest.run(URL(fileURLWithPath: CommandLine.arguments[i + 1])); NSApp.terminate(nil); return
+        }
         if let i = CommandLine.arguments.firstIndex(of: "--selftest-identify"), i + 1 < CommandLine.arguments.count {
             IdentifySelfTest.run(URL(fileURLWithPath: CommandLine.arguments[i + 1])); NSApp.terminate(nil); return
         }

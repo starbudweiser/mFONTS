@@ -44,7 +44,7 @@ final class IdentifyModel: ObservableObject {
     @Published var phase: Phase = .empty
     @Published var image: CGImage?
     @Published var lines: [FMLine] = []
-    @Published var lineIndex = 0 { didSet { if oldValue != lineIndex { rerank() } } }
+    @Published var lineIndex = 0 { didSet { if oldValue != lineIndex { userPicked = false; rerank() } } }
     @Published var hits: [FMHit] = []
     /// Classement avant filtre par catégorie.
     private var rawHits: [FMHit] = []
@@ -63,6 +63,9 @@ final class IdentifyModel: ObservableObject {
     @Published var compared = 0
     @Published var elapsed = 0.0
     @Published var selected: String?
+    /// Vrai quand l'utilisateur a choisi une police lui-même : le classement ne la remplace plus par la première.
+    var userPicked = false
+    func pick(_ id: String) { selected = id; userPicked = true }
     @Published var view: View3 = .list
     @Published var filter = 0
     @Published var excluded: Set<Int> = []
@@ -89,6 +92,15 @@ final class IdentifyModel: ObservableObject {
     var line: FMLine? { lines.indices.contains(lineIndex) ? lines[lineIndex] : nil }
     var elapsedText: String { elapsed < 1 ? "\(max(1, Int(elapsed * 1000))) ms" : String(format: "%.1f s", elapsed) }
     var current: FMHit? { hits.first { $0.id == selected } ?? hits.first }
+    /// Police suivante ou précédente de la liste affichée (flèches).
+    func step(_ d: Int) {
+        let l = Array(shown.prefix(30))
+        guard !l.isEmpty else { return }
+        let i = l.firstIndex { $0.id == current?.id } ?? 0
+        pick(l[max(0, min(l.count - 1, i + d))].id)
+    }
+    /// Entrée : active ou installe la police choisie.
+    @MainActor func activateCurrent() { if let h = current { HitAction.perform(h.face) } }
     var shown: [FMHit] {
         switch filter {
         case 1: return hits.filter { $0.face.src != "gf" }
@@ -106,7 +118,7 @@ final class IdentifyModel: ObservableObject {
         let my = job
         let gate = self.gate
         let img = Self.capped(source)
-        image = img; lines = []; hits = []; excluded = []; ai = []; aiState = .idle; selected = nil; lineIndex = 0; view = .list
+        image = img; lines = []; hits = []; excluded = []; ai = []; aiState = .idle; selected = nil; userPicked = false; lineIndex = 0; view = .list
         readTexts = []; memFixed = []; rawLines = []; memUsed = [:]
         phase = .reading
         FMIndex.shared.prepare()
@@ -234,7 +246,7 @@ final class IdentifyModel: ObservableObject {
                 guard my == self.job else { return }
                 self.rawHits = r.hits; self.hits = r.hits; self.compared = r.compared
                 self.elapsed = Date().timeIntervalSince(started)
-                if !r.hits.contains(where: { $0.id == self.selected }) { self.selected = r.hits.first?.id }
+                if !self.userPicked || !r.hits.contains(where: { $0.id == self.selected }) { self.selected = r.hits.first?.id }
                 self.phase = .done
                 self.mergeAI()
             } }
@@ -366,7 +378,7 @@ final class IdentifyModel: ObservableObject {
                 return FMHit(face: h.face, distance: h.distance * f, similarity: Int((100 * exp(-h.distance * f / tau)).rounded()), perGlyph: h.perGlyph)
             }.sorted { $0.distance < $1.distance }
         }
-        if !hits.contains(where: { $0.id == selected }) { selected = hits.first?.id }
+        if !userPicked || !hits.contains(where: { $0.id == selected }) { selected = hits.first?.id }
     }
 
     func inLibrary(_ s: FMSuggestion) -> Bool { !FMIndex.shared.faces(named: s.name).isEmpty }
@@ -550,20 +562,23 @@ struct IdentifyDrawer: View {
     @ObservedObject var m = IdentifyModel.shared
     @ObservedObject var idx = FMIndex.shared
     @State var hover = false
+    @State var settings = false
 
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 10) {
-                Image(systemName: "text.viewfinder").foregroundStyle(Theme.acc)
-                Text(L.t("idf.title")).font(.system(size: 15, weight: .bold))
+                Image(systemName: "text.viewfinder").font(.system(size: 16)).foregroundStyle(Theme.acc)
+                Text(L.t("idf.title")).font(.system(size: 18, weight: .bold))
                 Spacer()
-                if m.image != nil { Button(L.t("idf.new")) { m.reset() }.buttonStyle(IdfButton()) }
+                Button { settings.toggle() } label: { HStack(spacing: 6) { Image(systemName: "gearshape"); Text(L.t("idf.settings")) } }.buttonStyle(IdfButton())
+                    .popover(isPresented: $settings, arrowEdge: .bottom) { SettingsPopover() }
+                if m.image != nil { Button(L.t("idf.new")) { m.reset() }.buttonStyle(IdfButton(primary: true)) }
                 Button { withAnimation(.easeOut(duration: 0.25)) { isPresented = false } } label: {
-                    Image(systemName: "xmark").font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.t2).frame(width: 28, height: 28)
+                    Image(systemName: "xmark").font(.system(size: 13, weight: .semibold)).foregroundStyle(IdfColors.sub).frame(width: 36, height: 36)
                         .background(Theme.ctl, in: RoundedRectangle(cornerRadius: Theme.r))
                 }.buttonStyle(.plain).keyboardShortcut(.escape, modifiers: [])
-            }.padding(.horizontal, 16).frame(height: 52)
-            IndexBanner().padding(.horizontal, 16)
+            }.padding(.horizontal, 20).frame(height: 58)
+            IndexBanner().padding(.horizontal, 20)
             Group {
                 switch m.phase {
                 case .empty: DropZone(hover: $hover)
@@ -586,9 +601,9 @@ struct IdentifyDrawer: View {
 struct IdfButton: ButtonStyle {
     var primary = false
     func makeBody(configuration: Configuration) -> some View {
-        configuration.label.font(.system(size: 13)).lineLimit(1)
-            .padding(.horizontal, 12).padding(.vertical, 6)
-            .foregroundStyle(primary ? Color.white : Theme.text)
+        configuration.label.font(.system(size: 14, weight: .semibold)).lineLimit(1)
+            .padding(.horizontal, 16).padding(.vertical, 8)
+            .foregroundStyle(primary ? IdfColors.onAccent : Theme.text)
             .background(primary ? Theme.acc : Theme.ctl, in: RoundedRectangle(cornerRadius: Theme.r))
             .opacity(configuration.isPressed ? 0.75 : 1)
     }
@@ -659,21 +674,32 @@ private struct NoText: View {
     }
 }
 
-// MARK: résultats (A · Loupe)
+// MARK: vue unique : l'image avec la police choisie posée dessus, les polices proches à côté
 
 private struct Results: View {
     @ObservedObject var m = IdentifyModel.shared
+    @FocusState private var focused: Bool
+    @State var original = false
     var body: some View {
-        HStack(alignment: .top, spacing: 18) {
-            ScrollView { LeftColumn().padding(.bottom, 16) }.frame(width: 410)
-            RightColumn()
-        }.padding([.horizontal, .bottom], 16)
+        HStack(alignment: .top, spacing: 20) {
+            Hero(original: $original)
+            ListColumn().frame(width: 420)
+        }
+        .padding([.horizontal, .bottom], 20)
+        .contentShape(Rectangle()).onTapGesture { focused = true }
+        .focusable().focused($focused).focusEffectDisabled()
+        .onAppear { focused = true }
+        .onChange(of: m.selected) { _, _ in focused = true }
+        .onKeyPress(.downArrow) { m.step(1); return .handled }
+        .onKeyPress(.upArrow) { m.step(-1); return .handled }
+        .onKeyPress(.return) { m.activateCurrent(); return .handled }
+        .onKeyPress(.space, phases: [.down, .up]) { p in original = p.phase == .down; return .handled }
     }
 }
 
 private struct Label11: View {
     let t: String
-    var body: some View { Text(t.uppercased()).font(.system(size: 11, weight: .bold)).tracking(0.4).foregroundStyle(Theme.t2).padding(.top, 14).padding(.bottom, 6) }
+    var body: some View { Text(t).font(.system(size: 14, weight: .semibold)).padding(.top, 16).padding(.bottom, 6) }
 }
 
 private struct ReadTextField: View {
@@ -681,94 +707,270 @@ private struct ReadTextField: View {
     let text: String
     @State var draft = ""
     var body: some View {
-        TextField("", text: $draft).textFieldStyle(.plain).padding(.horizontal, 10).padding(.vertical, 7)
+        TextField("", text: $draft).textFieldStyle(.plain).font(.system(size: 16)).padding(.horizontal, 12).padding(.vertical, 9)
             .background(Theme.ctl, in: RoundedRectangle(cornerRadius: Theme.r))
             .onSubmit { if !m.setText(draft) { draft = text } }
             .onAppear { draft = text }
     }
 }
 
-private struct LeftColumn: View {
+/// L'image, la police choisie posée dessus, le texte lu et ses corrections.
+private struct Hero: View {
+    @Binding var original: Bool
     @ObservedObject var m = IdentifyModel.shared
-    @ObservedObject var idx = FMIndex.shared
-    @State var keyDraft = ""
-    @State var provider = FMAI.provider
-    @State var memOn = FMMemory.enabled
+    @State var over: NSImage?
+    @State var showLetters = false
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            if let img = m.image { PhotoBoxes(img: img) }
+        VStack(alignment: .leading, spacing: 12) {
             if m.lines.count > 1 {
                 FlowLayout(spacing: 6) {
                     ForEach(m.lines.indices, id: \.self) { i in
                         Button { m.lineIndex = i } label: { chipLabel(L.t("idf.line", i + 1) + " · " + String(m.lines[i].text.prefix(18)), on: m.lineIndex == i) }.buttonStyle(.plain)
                     }
-                }.padding(.top, 10)
+                }
             }
+            Stage(original: original, over: over)
             if let l = m.line {
-                Label11(t: L.t("idf.text"))
-                ReadTextField(text: l.text).id(String(m.lineIndex) + l.text)
+                Text(L.t("idf.text")).font(.system(size: 14, weight: .semibold))
+                HStack(spacing: 10) {
+                    ReadTextField(text: l.text).id(String(m.lineIndex) + l.text)
+                    Seg(items: [(false, L.t("idf.mode.over")), (true, L.t("idf.mode.orig"))], sel: $original)
+                }
                 if m.memoryApplied {
-                    HStack(spacing: 8) {
-                        Text(L.t("idf.mem.applied")).font(.system(size: 12)).foregroundStyle(Theme.t2)
+                    HStack(spacing: 10) {
+                        Text(L.t("idf.mem.applied")).font(.system(size: 14)).foregroundStyle(IdfColors.sub)
                         Button(L.t("idf.mem.undo")) { m.undoMemory() }.buttonStyle(IdfButton())
-                    }.padding(.bottom, 8)
+                    }
                 }
                 if l.connected {
-                    // Écriture liée : pas de cases par lettre (la découpe y est fausse), la zone réellement comparée.
-                    Label11(t: L.t("idf.zone"))
-                    Text(L.t("idf.connected")).font(.system(size: 12)).foregroundStyle(Theme.t2).padding(.bottom, 6)
-                    ZoneStrip(line: l)
+                    Text(L.t("idf.connected")).font(.system(size: 14)).foregroundStyle(IdfColors.sub).fixedSize(horizontal: false, vertical: true)
                 } else {
-                    Label11(t: L.t("idf.letters", l.glyphs.count))
-                    LettersStrip(line: l)
+                    Button { showLetters.toggle() } label: {
+                        HStack(spacing: 6) {
+                            Image(systemName: showLetters ? "chevron.down" : "chevron.right").font(.system(size: 11, weight: .semibold))
+                            Text(L.t("idf.letters", l.glyphs.count)).font(.system(size: 14, weight: .semibold))
+                        }.foregroundStyle(IdfColors.sub)
+                    }.buttonStyle(.plain)
+                    if showLetters { LettersStrip(line: l) }
                 }
             }
-            Label11(t: L.t("idf.sources"))
-            FlowLayout(spacing: 6) {
-                src("lib", L.t("idf.src.lib")); src("sys", L.t("idf.src.sys")); src("gf", L.t("idf.src.gf"))
-            }
-            Label11(t: L.t("idf.preview"))
-            TextField("", text: $m.preview).textFieldStyle(.plain).padding(.horizontal, 10).padding(.vertical, 7).background(Theme.ctl, in: RoundedRectangle(cornerRadius: Theme.r))
-            HStack(spacing: 10) {
-                Toggle("", isOn: Binding(get: { memOn }, set: { memOn = $0; FMMemory.enabled = $0 })).toggleStyle(.switch).labelsHidden().controlSize(.small)
-                Text(L.t("idf.mem"))
-                Text(L.t("idf.mem.note")).font(.system(size: 11.5)).foregroundStyle(Theme.t2)
-            }.padding(.top, 14)
-            HStack(spacing: 10) {
-                let c = { _ = m.memTick; return FMMemory.shared.counts }()
-                Text(L.t("idf.mem.count", c.letters, c.words, FMMemory.shared.pickCount)).font(.system(size: 11.5)).foregroundStyle(Theme.t2)
-                if c.letters + c.words + FMMemory.shared.pickCount > 0 {
-                    Button(L.t("idf.mem.clear")) { FMMemory.shared.clear(); m.memTick += 1 }.buttonStyle(.plain).font(.system(size: 12)).foregroundStyle(Theme.t2)
-                }
-            }.padding(.top, 6)
-            HStack(spacing: 10) {
-                Toggle("", isOn: $m.aiOn).toggleStyle(.switch).labelsHidden().controlSize(.small)
-                Text(L.t("idf.ai"))
-                Text(L.t("idf.ai.note")).font(.system(size: 11.5)).foregroundStyle(Theme.t2)
-            }.padding(.top, 14)
-            if m.aiOn {
-                FlowLayout(spacing: 6) {
-                    ForEach(FMProvider.allCases, id: \.self) { p in
-                        Button { FMAI.provider = p; provider = p; m.ai = []; m.aiState = .idle; keyDraft = ""; if FMAI.ready { m.askAI() } }
-                            label: { chipLabel(L.t("idf.ai.p." + p.rawValue), on: provider == p) }.buttonStyle(.plain)
-                    }
-                }.padding(.top, 8)
-                if m.aiCategory == "script" {
-                    Button { m.catFilter.toggle() } label: { chipLabel(L.t("idf.ai.filter"), on: m.catFilter) }.buttonStyle(.plain).padding(.top, 6)
-                }
-                if !FMAI.ready {
-                    HStack(spacing: 6) {
-                        SecureField(L.t(provider == .gemini ? "idf.ai.gemkey" : "idf.ai.key"), text: $keyDraft).textFieldStyle(.plain).padding(.horizontal, 10).padding(.vertical, 6).background(Theme.ctl, in: RoundedRectangle(cornerRadius: Theme.r))
-                        Button(L.t("idf.ai.save")) { if FMAI.setKey(keyDraft, account: provider.account) { keyDraft = ""; m.aiState = .idle; m.askAI() } }.buttonStyle(IdfButton(primary: true)).disabled(keyDraft.count < 20)
-                    }.padding(.top, 8)
-                    if provider == .gemini { Text(L.t("idf.ai.gemhint")).font(.system(size: 11.5)).foregroundStyle(Theme.t2).padding(.top, 6) }
-                } else if provider == .claude && !FMAI.hasKey {
-                    Text(L.t("idf.ai.viacli")).font(.system(size: 11.5)).foregroundStyle(Theme.t2).padding(.top, 6)
-                } else if provider != .ollama {
-                    Button(L.t("idf.ai.forget")) { FMAI.setKey(nil, account: provider.account); m.objectWillChange.send() }.buttonStyle(.plain).font(.system(size: 12)).foregroundStyle(Theme.t2).padding(.top, 6)
-                }
-            }
+            Spacer(minLength: 0)
         }
+        .task(id: (m.current?.id ?? "") + (m.line?.text ?? "") + "\(m.excluded.count)") { await draw() }
+    }
+
+    func draw() async {
+        guard let h = m.current, let img = m.image, let l = m.effectiveLine, let f = await FMIndex.shared.font(h.face, size: 100) else { over = nil; return }
+        over = FMDraw.overlay(l, font: f, size: CGSize(width: img.width, height: img.height))
+    }
+}
+
+private struct Stage: View {
+    let original: Bool
+    let over: NSImage?
+    @ObservedObject var m = IdentifyModel.shared
+    var body: some View {
+        if let img = m.image {
+            Color.clear.aspectRatio(CGFloat(img.width) / CGFloat(max(img.height, 1)), contentMode: .fit).frame(maxWidth: .infinity, maxHeight: 520)
+                .overlay { GeometryReader { g in
+                    let k = g.size.width / CGFloat(max(img.width, 1))
+                    ZStack(alignment: .topLeading) {
+                        Image(nsImage: NSImage(cgImage: img, size: NSSize(width: img.width, height: img.height))).resizable().frame(width: g.size.width, height: g.size.height)
+                        if !original, let over {
+                            Image(nsImage: over).resizable().renderingMode(.template).foregroundStyle(Color(red: 0.05, green: 0.42, blue: 0.7).opacity(0.7)).frame(width: g.size.width, height: g.size.height)
+                        }
+                        if original || over == nil, let l = m.line {
+                            let r = (l.connected && !l.band.isNull) ? l.band : l.box
+                            Rectangle().strokeBorder(Color(red: 0.36, green: 0.75, blue: 0.94), lineWidth: 1.5)
+                                .frame(width: r.width * k, height: r.height * k).position(x: r.midX * k, y: r.midY * k)
+                        }
+                    }
+                } }
+                .clipShape(RoundedRectangle(cornerRadius: 12))
+        }
+    }
+}
+
+/// Les polices proches : on en choisit une (clic ou ↑↓), elle se pose sur l'image ; l'action n'apparaît que sur la ligne choisie.
+private struct ListColumn: View {
+    @ObservedObject var m = IdentifyModel.shared
+    @State var detail = false
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 10) {
+                Text(L.t("idf.near")).font(.system(size: 16, weight: .bold)).lineLimit(1)
+                Spacer(minLength: 0)
+                Seg(items: [(0, L.t("idf.filter.all")), (1, L.t("idf.filter.installed")), (2, L.t("idf.filter.toinstall"))], sel: $m.filter)
+            }
+            if m.phase == .done {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(L.t("idf.stats", m.compared, m.elapsedText)).font(.system(size: 14)).foregroundStyle(IdfColors.sub).lineLimit(1)
+                    if let best = m.shown.first, best.similarity < 70 { Text(L.t("idf.lowscore.note")).font(.system(size: 14)).foregroundStyle(IdfColors.sub).fixedSize(horizontal: false, vertical: true) }
+                }
+            }
+            AIStrip()
+            if m.phase == .ranking && m.hits.isEmpty { Progressing(text: L.t("idf.comparing")) }
+            else if m.shown.isEmpty { Text(L.t("idf.empty.filter")).foregroundStyle(IdfColors.sub).frame(maxWidth: .infinity, maxHeight: .infinity) }
+            else {
+                ScrollViewReader { proxy in
+                    ScrollView {
+                        LazyVStack(spacing: 8) {
+                            ForEach(Array(m.shown.prefix(30).enumerated()), id: \.element.id) { i, h in
+                                HitRow(rank: i + 1, hit: h, chosen: m.current?.id == h.id, onDetail: { detail = true }).id(h.id)
+                            }
+                        }
+                    }
+                    .onChange(of: m.selected) { _, s in if let s { proxy.scrollTo(s) } }
+                }
+            }
+            Text(L.t("idf.keys")).font(.system(size: 13)).foregroundStyle(IdfColors.sub).lineLimit(1).minimumScaleFactor(0.8)
+        }
+        .sheet(isPresented: $detail) { DetailSheet(isPresented: $detail) }
+    }
+}
+
+private struct HitRow: View {
+    let rank: Int
+    let hit: FMHit
+    let chosen: Bool
+    let onDetail: () -> Void
+    @ObservedObject var m = IdentifyModel.shared
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 10) {
+                Text("\(rank)").font(.system(size: 14, weight: .bold)).foregroundStyle(chosen ? IdfColors.chosenText : IdfColors.sub).frame(width: 22)
+                Text(hit.face.name).font(.system(size: 16, weight: .semibold)).lineLimit(1)
+                Spacer(minLength: 6)
+                ScoreBar(value: hit.similarity)
+            }
+            FontSample(face: hit.face, text: m.preview.isEmpty ? (m.line?.text ?? "") : m.preview, height: 44).padding(.leading, 32)
+            HStack(spacing: 8) {
+                SrcBadge(face: hit.face)
+                Spacer(minLength: 0)
+                if chosen {
+                    Button(L.t("idf.detail")) { onDetail() }.buttonStyle(IdfButton())
+                    HitAction(face: hit.face)
+                }
+            }.padding(.leading, 32)
+        }
+        .foregroundStyle(chosen ? IdfColors.chosenText : Theme.text)
+        .padding(14).frame(maxWidth: .infinity, alignment: .leading)
+        .background(chosen ? IdfColors.chosen : Theme.card, in: RoundedRectangle(cornerRadius: 12))
+        .contentShape(Rectangle()).onTapGesture { m.pick(hit.id) }
+    }
+}
+
+/// L'avis de l'IA : une ligne qui se déplie, au même rang que les résultats.
+private struct AIStrip: View {
+    @ObservedObject var m = IdentifyModel.shared
+    @State var open = false
+    var body: some View {
+        if m.aiOn {
+            VStack(alignment: .leading, spacing: 8) {
+                Button { open.toggle() } label: {
+                    HStack(spacing: 8) {
+                        Text(L.t("idf.ai.title")).font(.system(size: 15, weight: .semibold))
+                        if m.aiState == .loading { ProgressView().controlSize(.mini) }
+                        else if !m.ai.isEmpty {
+                            Text(m.ai.prefix(3).map(\.name).joined(separator: " · ")).font(.system(size: 14)).foregroundStyle(IdfColors.sub).lineLimit(1)
+                        }
+                        Spacer(minLength: 0)
+                        if m.ai.count > 3 { Text("+\(m.ai.count - 3)").font(.system(size: 14)).foregroundStyle(IdfColors.sub) }
+                        Image(systemName: open ? "chevron.up" : "chevron.down").font(.system(size: 11, weight: .semibold)).foregroundStyle(IdfColors.sub)
+                    }.contentShape(Rectangle())
+                }.buttonStyle(.plain)
+                if case .failed(let e) = m.aiState { Text(e).font(.system(size: 14)).foregroundStyle(Theme.warn) }
+                if open && !m.ai.isEmpty {
+                    FlowLayout(spacing: 6) {
+                        ForEach(m.ai) { s in
+                            let mine = m.inLibrary(s)
+                            Button { if !mine { m.openSite(IdentifyBridge.myFonts(s.name)) } } label: {
+                                HStack(spacing: 5) {
+                                    Text(s.name).font(.system(size: 14, weight: .semibold))
+                                    Text(mine ? L.t("idf.ai.inlib") : "\(s.confidence) %").font(.system(size: 13)).foregroundStyle(mine ? Theme.ok : IdfColors.sub)
+                                }.padding(.horizontal, 12).padding(.vertical, 5).background(Theme.ctl, in: Capsule())
+                            }.buttonStyle(.plain).help(s.note + (mine ? "" : " · " + L.t("idf.ai.search")))
+                        }
+                    }
+                }
+            }
+            .padding(.horizontal, 14).padding(.vertical, 10).frame(maxWidth: .infinity, alignment: .leading)
+            .background(Theme.card, in: RoundedRectangle(cornerRadius: 12))
+        }
+    }
+}
+
+/// Détail d'une police : écart lettre à lettre et planche.
+private struct DetailSheet: View {
+    @Binding var isPresented: Bool
+    @ObservedObject var m = IdentifyModel.shared
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Text(m.current?.face.name ?? "").font(.system(size: 18, weight: .bold))
+                Spacer()
+                Button(L.t("idf.close")) { isPresented = false }.buttonStyle(IdfButton(primary: true)).keyboardShortcut(.escape, modifiers: [])
+            }
+            if let h = m.current, let l = m.line, !h.perGlyph.isEmpty { PerLetter(line: l, hit: h) }
+            SheetView()
+        }.padding(20).frame(width: 860, height: 600).background(Theme.bg)
+    }
+}
+
+/// Réglages rarement touchés : sources, aperçu, avis de l'IA, mémoire, autres sites.
+private struct SettingsPopover: View {
+    @ObservedObject var m = IdentifyModel.shared
+    @State var keyDraft = ""
+    @State var provider = FMAI.provider
+    @State var memOn = FMMemory.enabled
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 0) {
+                Label11(t: L.t("idf.sources")).padding(.top, 0)
+                FlowLayout(spacing: 6) { src("lib", L.t("idf.src.lib")); src("sys", L.t("idf.src.sys")); src("gf", L.t("idf.src.gf")) }
+                Label11(t: L.t("idf.preview"))
+                TextField("", text: $m.preview).textFieldStyle(.plain).font(.system(size: 15)).padding(.horizontal, 12).padding(.vertical, 8).background(Theme.ctl, in: RoundedRectangle(cornerRadius: Theme.r))
+                Label11(t: L.t("idf.ai"))
+                HStack(spacing: 10) { IdfSwitch(on: $m.aiOn); Text(L.t("idf.ai.note")).font(.system(size: 14)).foregroundStyle(IdfColors.sub) }
+                if m.aiOn {
+                    FlowLayout(spacing: 6) {
+                        ForEach(FMProvider.allCases, id: \.self) { p in
+                            Button { FMAI.provider = p; provider = p; m.ai = []; m.aiState = .idle; keyDraft = ""; if FMAI.ready { m.askAI() } }
+                                label: { chipLabel(L.t("idf.ai.p." + p.rawValue), on: provider == p) }.buttonStyle(.plain)
+                        }
+                    }.padding(.top, 10)
+                    if m.aiCategory == "script" {
+                        Button { m.catFilter.toggle() } label: { chipLabel(L.t("idf.ai.filter"), on: m.catFilter) }.buttonStyle(.plain).padding(.top, 8)
+                    }
+                    if !FMAI.ready {
+                        HStack(spacing: 6) {
+                            SecureField(L.t(provider == .gemini ? "idf.ai.gemkey" : "idf.ai.key"), text: $keyDraft).textFieldStyle(.plain).font(.system(size: 14)).padding(.horizontal, 12).padding(.vertical, 8).background(Theme.ctl, in: RoundedRectangle(cornerRadius: Theme.r))
+                            Button(L.t("idf.ai.save")) { if FMAI.setKey(keyDraft, account: provider.account) { keyDraft = ""; m.aiState = .idle; m.askAI() } }.buttonStyle(IdfButton(primary: true)).disabled(keyDraft.count < 20)
+                        }.padding(.top, 10)
+                        if provider == .gemini { Text(L.t("idf.ai.gemhint")).font(.system(size: 14)).foregroundStyle(IdfColors.sub).padding(.top, 6).fixedSize(horizontal: false, vertical: true) }
+                    } else if provider == .claude && !FMAI.hasKey {
+                        Text(L.t("idf.ai.viacli")).font(.system(size: 14)).foregroundStyle(IdfColors.sub).padding(.top, 8).fixedSize(horizontal: false, vertical: true)
+                    } else if provider != .ollama {
+                        Button(L.t("idf.ai.forget")) { FMAI.setKey(nil, account: provider.account); m.objectWillChange.send() }.buttonStyle(.plain).font(.system(size: 14)).foregroundStyle(IdfColors.sub).padding(.top, 8)
+                    }
+                }
+                Label11(t: L.t("idf.mem"))
+                HStack(spacing: 10) {
+                    IdfSwitch(on: Binding(get: { memOn }, set: { memOn = $0; FMMemory.enabled = $0 }))
+                    Text(L.t("idf.mem.note")).font(.system(size: 14)).foregroundStyle(IdfColors.sub).fixedSize(horizontal: false, vertical: true)
+                }
+                HStack(spacing: 10) {
+                    let c = { _ = m.memTick; return FMMemory.shared.counts }()
+                    Text(L.t("idf.mem.count", c.letters, c.words, FMMemory.shared.pickCount)).font(.system(size: 14)).foregroundStyle(IdfColors.sub)
+                    if c.letters + c.words + FMMemory.shared.pickCount > 0 {
+                        Button(L.t("idf.mem.clear")) { FMMemory.shared.clear(); m.memTick += 1 }.buttonStyle(.plain).font(.system(size: 14, weight: .semibold))
+                    }
+                }.padding(.top, 6)
+                Label11(t: L.t("idf.else"))
+                Text(L.t("idf.more.note")).font(.system(size: 14)).foregroundStyle(IdfColors.sub).fixedSize(horizontal: false, vertical: true).padding(.bottom, 8)
+                FlowLayout(spacing: 6) { ForEach(IdentifyBridge.sites) { p in Button(p.name) { m.openSite(p) }.buttonStyle(IdfButton()) } }
+            }.padding(20)
+        }.frame(width: 470).frame(maxHeight: 600).background(IdfColors.raised)
     }
     func src(_ k: String, _ t: String) -> some View {
         Button { if m.sources.contains(k) { m.sources.remove(k) } else { m.sources.insert(k); if k == "gf" { FMIndex.shared.syncCloud() } } } label: {
@@ -777,56 +979,43 @@ private struct LeftColumn: View {
     }
 }
 
+/// Interrupteur du Socle : gris éteint, accent allumé (le blanc du système crie sur le sombre).
+struct IdfSwitch: View {
+    @Binding var on: Bool
+    var body: some View {
+        Button { on.toggle() } label: {
+            ZStack(alignment: on ? .trailing : .leading) {
+                Capsule().fill(on ? Theme.acc : Theme.ctl).frame(width: 40, height: 24)
+                Circle().fill(on ? IdfColors.onAccent : IdfColors.sub).frame(width: 16, height: 16).padding(4)
+            }.animation(.easeOut(duration: 0.12), value: on)
+        }.buttonStyle(.plain).accessibilityAddTraits(.isToggle).accessibilityValue(on ? "1" : "0")
+    }
+}
+
+private func idfDyn(_ dark: UInt32, _ light: UInt32) -> Color {
+    Color(nsColor: NSColor(name: nil) { a in
+        let v = a.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? dark : light
+        return NSColor(srgbRed: CGFloat((v >> 16) & 255) / 255, green: CGFloat((v >> 8) & 255) / 255, blue: CGFloat(v & 255) / 255, alpha: 1)
+    })
+}
+
 enum IdfColors {
     /// Lettre qui diffère nettement : orange pâle, distinct de la sélection.
     static let mismatch = Color(nsColor: NSColor(name: nil) { a in a.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? NSColor(srgbRed: 1, green: 0.62, blue: 0.04, alpha: 0.24) : NSColor(srgbRed: 0.98, green: 0.8, blue: 0.55, alpha: 1) })
+    /// Texte secondaire du panneau : plus clair que Theme.t2 (7:1 sur la carte en sombre).
+    static let sub = idfDyn(0xbdbdc5, 0x4a4230)
+    /// Ligne ou puce choisie : bleu foncé sous texte blanc (8:1), sable foncé en clair.
+    static let chosen = idfDyn(0x2f4a5b, 0xdbcdae)
+    static let chosenText = idfDyn(0xffffff, 0x2b2619)
+    /// Texte sur l'accent : presque noir en sombre (6,2:1), le blanc n'y fait que 3:1.
+    static let onAccent = idfDyn(0x06131c, 0xffffff)
+    /// Ce qui flotte (fenêtre de réglages).
+    static let raised = idfDyn(0x232327, 0xf7f1e3)
 }
 
 func chipLabel(_ t: String, on: Bool) -> some View {
-    Text(t).font(.system(size: 12)).lineLimit(1).foregroundStyle(on ? Theme.text : Theme.t2)
-        .padding(.horizontal, 10).padding(.vertical, 4).background(on ? Theme.onFill : Theme.ctl, in: Capsule())
-}
-
-/// L'image avec un cadre sur chaque lettre lue.
-private struct PhotoBoxes: View {
-    let img: CGImage
-    @ObservedObject var m = IdentifyModel.shared
-    var body: some View {
-        let ns = NSImage(cgImage: img, size: NSSize(width: img.width, height: img.height))
-        Image(nsImage: ns).resizable().aspectRatio(contentMode: .fit)
-            .overlay {
-                GeometryReader { g in
-                    let k = g.size.width / CGFloat(img.width)
-                    if let l = m.line, l.connected, !l.band.isNull {
-                        // Écriture liée : un seul cadre, celui de la ligne comparée.
-                        Rectangle().strokeBorder(Color(red: 0.36, green: 0.75, blue: 0.94), lineWidth: 1.5)
-                            .frame(width: l.band.width * k, height: l.band.height * k)
-                            .position(x: l.band.midX * k, y: l.band.midY * k)
-                    } else {
-                    ForEach(Array((m.line?.glyphs ?? []).enumerated()), id: \.offset) { i, gl in
-                        let r = m.line?.displayRect(gl) ?? gl.rect
-                        Rectangle().strokeBorder(m.excluded.contains(i) ? Theme.t2 : Color(red: 0.36, green: 0.75, blue: 0.94), lineWidth: 1.5)
-                            .frame(width: max(2, r.width * k), height: max(2, r.height * k))
-                            .position(x: r.midX * k, y: r.midY * k)
-                    }
-                    }
-                }
-            }
-            .frame(maxHeight: 240)
-            .clipShape(RoundedRectangle(cornerRadius: 10))
-    }
-}
-
-/// La ligne telle que le moteur la compare, rognée à son cadre.
-private struct ZoneStrip: View {
-    let line: FMLine
-    @ObservedObject var m = IdentifyModel.shared
-    var body: some View {
-        if let img = m.image, !line.band.isNull,
-           let c = FMDraw.crop(img, line.band.intersection(CGRect(x: 0, y: 0, width: img.width, height: img.height)), pad: 0) {
-            Image(nsImage: c).resizable().aspectRatio(contentMode: .fit).frame(maxWidth: .infinity, maxHeight: 84).clipShape(RoundedRectangle(cornerRadius: 6))
-        }
-    }
+    Text(t).font(.system(size: 14, weight: on ? .semibold : .regular)).lineLimit(1).foregroundStyle(on ? IdfColors.chosenText : IdfColors.sub)
+        .padding(.horizontal, 14).padding(.vertical, 6).background(on ? IdfColors.chosen : Theme.ctl, in: Capsule())
 }
 
 private struct LettersStrip: View {
@@ -866,40 +1055,16 @@ private struct LettersStrip: View {
     }
 }
 
-private struct RightColumn: View {
-    @ObservedObject var m = IdentifyModel.shared
-    var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 10) {
-                Seg(items: [(IdentifyModel.View3.list, L.t("idf.view.list")), (.proof, L.t("idf.view.proof")), (.sheet, L.t("idf.view.sheet"))], sel: $m.view)
-                Spacer(minLength: 0)
-                if m.view == .list { Seg(items: [(0, L.t("idf.filter.all")), (1, L.t("idf.filter.installed")), (2, L.t("idf.filter.toinstall"))], sel: $m.filter) }
-            }
-            if m.phase == .done { Text(L.t("idf.stats", m.compared, m.elapsedText)).font(.system(size: 12)).foregroundStyle(Theme.t2).lineLimit(1) }
-            if m.phase == .ranking && m.hits.isEmpty { Progressing(text: L.t("idf.comparing")) }
-            else {
-                switch m.view {
-                case .list: HitList()
-                case .proof: ProofView()
-                case .sheet: SheetView()
-                }
-            }
-            if m.aiOn { AIBox() }
-            MoreBox()
-        }
-    }
-}
-
 struct Seg<T: Hashable>: View {
     let items: [(T, String)]
     @Binding var sel: T
     var body: some View {
         HStack(spacing: 3) {
             ForEach(items.indices, id: \.self) { i in
-                Text(items[i].1).font(.system(size: 12, weight: sel == items[i].0 ? .semibold : .regular)).lineLimit(1)
-                    .padding(.horizontal, 11).padding(.vertical, 4)
-                    .foregroundStyle(sel == items[i].0 ? Theme.selText : Theme.t2)
-                    .background(sel == items[i].0 ? Theme.selFill : Color.clear, in: RoundedRectangle(cornerRadius: 6))
+                Text(items[i].1).font(.system(size: 14, weight: sel == items[i].0 ? .semibold : .regular)).lineLimit(1)
+                    .padding(.horizontal, 13).padding(.vertical, 6)
+                    .foregroundStyle(sel == items[i].0 ? IdfColors.chosenText : IdfColors.sub)
+                    .background(sel == items[i].0 ? IdfColors.chosen : Color.clear, in: RoundedRectangle(cornerRadius: 6))
                     .contentShape(Rectangle()).onTapGesture { sel = items[i].0 }
             }
         }.padding(3).background(Theme.ctl, in: RoundedRectangle(cornerRadius: Theme.r)).fixedSize()
@@ -911,10 +1076,10 @@ private struct SrcBadge: View {
     @ObservedObject var cat = Catalog.shared
     var body: some View {
         let t = face.src == "lib" ? (cat.fonts.first { $0.id == face.ref }.map { cat.libName($0.lib) } ?? L.t("idf.src.lib")) : face.src == "sys" ? L.t("idf.src.sys") : L.t("idf.src.gf")
-        Text(t.isEmpty ? L.t("idf.src.lib") : t).font(.system(size: 11, weight: .semibold)).lineLimit(1)
-            .padding(.horizontal, 7).padding(.vertical, 1)
-            .foregroundStyle(face.src == "lib" ? Theme.text : Theme.t2)
-            .background(face.src == "lib" ? Theme.onFill : Theme.ctl, in: Capsule())
+        Text(t.isEmpty ? L.t("idf.src.lib") : t).font(.system(size: 13, weight: .semibold)).lineLimit(1)
+            .padding(.horizontal, 9).padding(.vertical, 2)
+            .foregroundStyle(IdfColors.sub)
+            .background(Theme.ctl, in: Capsule())
     }
 }
 
@@ -922,7 +1087,7 @@ struct ScoreBar: View {
     let value: Int
     var body: some View {
         HStack(spacing: 6) {
-            Text("\(value) %").font(.system(size: 12)).monospacedDigit().foregroundStyle(Theme.t2).lineLimit(1).fixedSize()
+            Text("\(value) %").font(.system(size: 14, weight: .semibold)).monospacedDigit().lineLimit(1).fixedSize()
             ZStack(alignment: .leading) { Capsule().fill(Theme.ctl); Capsule().fill(Theme.acc).frame(width: 64 * CGFloat(value) / 100) }.frame(width: 64, height: 5)
         }.fixedSize()
     }
@@ -930,6 +1095,16 @@ struct ScoreBar: View {
 
 /// Bouton d'action selon l'origine de la police.
 struct HitAction: View {
+    /// Active (bibliothèque) ou installe (Google Fonts) la police, et mémorise ce choix.
+    @MainActor static func perform(_ face: FMFace) {
+        switch face.src {
+        case "lib":
+            if let r = Catalog.shared.fonts.first(where: { $0.id == face.ref }), !r.enabled { IdentifyModel.shared.confirmFont(face); Catalog.shared.setActive([r], on: true) }
+        case "gf":
+            if !Downloads.shared.isBusy(face.family), let f = RemoteCatalog.shared.families.first(where: { $0.id == face.ref }) { IdentifyModel.shared.confirmFont(face); Downloads.shared.install(f) }
+        default: break
+        }
+    }
     let face: FMFace
     @ObservedObject var cat = Catalog.shared
     @ObservedObject var dl = Downloads.shared
@@ -937,137 +1112,14 @@ struct HitAction: View {
         switch face.src {
         case "lib":
             if let r = cat.fonts.first(where: { $0.id == face.ref }) {
-                if r.enabled { Text(L.t("idf.active") + " ✓").font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.ok) }
-                else { Button(L.t("idf.activate")) { IdentifyModel.shared.confirmFont(face); cat.setActive([r], on: true) }.buttonStyle(IdfButton()) }
+                if r.enabled { Text(L.t("idf.active") + " ✓").font(.system(size: 14, weight: .semibold)).foregroundStyle(Theme.ok) }
+                else { Button(L.t("idf.activate")) { HitAction.perform(face) }.buttonStyle(IdfButton(primary: true)) }
             }
         case "gf":
-            if dl.isBusy(face.family) { Text(L.t("idf.installing")).font(.system(size: 12)).foregroundStyle(Theme.t2) }
-            else if let f = RemoteCatalog.shared.families.first(where: { $0.id == face.ref }) { Button(L.t("idf.install")) { IdentifyModel.shared.confirmFont(face); dl.install(f) }.buttonStyle(IdfButton(primary: true)) }
+            if dl.isBusy(face.family) { Text(L.t("idf.installing")).font(.system(size: 14)).foregroundStyle(IdfColors.sub) }
+            else if RemoteCatalog.shared.families.contains(where: { $0.id == face.ref }) { Button(L.t("idf.install")) { HitAction.perform(face) }.buttonStyle(IdfButton(primary: true)) }
         default:
             EmptyView()
-        }
-    }
-}
-
-private struct HitList: View {
-    @ObservedObject var m = IdentifyModel.shared
-    var body: some View {
-        let list = m.shown
-        if list.isEmpty { Text(L.t("idf.empty.filter")).foregroundStyle(Theme.t2).frame(maxWidth: .infinity, maxHeight: .infinity) }
-        else {
-            ScrollView {
-                LazyVStack(spacing: 8) {
-                    if let best = list.first, best.similarity < 70 { LowScore() }
-                    ForEach(Array(list.prefix(30).enumerated()), id: \.element.id) { i, h in
-                        HStack(spacing: 12) {
-                            Text("\(i + 1)").font(.system(size: 13, weight: .bold)).foregroundStyle(Theme.t2).frame(width: 22)
-                            VStack(alignment: .leading, spacing: 2) {
-                                HStack(spacing: 8) {
-                                    Text(h.face.name).font(.system(size: 13, weight: .semibold)).lineLimit(1)
-                                    SrcBadge(face: h.face)
-                                    ScoreBar(value: h.similarity)
-                                }
-                                FontSample(face: h.face, text: m.preview.isEmpty ? (m.line?.text ?? "") : m.preview, height: 40)
-                            }
-                            Spacer(minLength: 8)
-                            Button(L.t("idf.compare")) { m.selected = h.id; m.view = .proof }.buttonStyle(IdfButton())
-                            HitAction(face: h.face)
-                        }
-                        .padding(.horizontal, 14).padding(.vertical, 10)
-                        .background(m.selected == h.id ? Theme.onFill : Theme.card, in: RoundedRectangle(cornerRadius: 10))
-                        .contentShape(Rectangle()).onTapGesture { m.selected = h.id }
-                    }
-                }
-            }
-        }
-    }
-}
-
-private struct LowScore: View {
-    var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(L.t("idf.lowscore")).font(.system(size: 13, weight: .semibold))
-            Text(L.t("idf.lowscore.note")).font(.system(size: 12)).foregroundStyle(Theme.t2)
-        }.frame(maxWidth: .infinity, alignment: .leading).padding(12).background(Theme.card, in: RoundedRectangle(cornerRadius: 10))
-    }
-}
-
-// MARK: B · Contre-épreuve
-
-private struct ProofView: View {
-    @ObservedObject var m = IdentifyModel.shared
-    @State var mode = 0
-    @State var split: CGFloat = 0.55
-    @State var over: NSImage?
-    var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            if let h = m.current, let img = m.image, let l = m.line {
-                HStack(spacing: 10) {
-                    Seg(items: [(0, L.t("idf.proof.slide")), (1, L.t("idf.proof.over")), (2, L.t("idf.proof.diff"))], sel: $mode)
-                    Text(h.face.name).font(.system(size: 13, weight: .semibold)).lineLimit(1)
-                    ScoreBar(value: h.similarity)
-                    Spacer(minLength: 0)
-                    HitAction(face: h.face)
-                }
-                Color.clear.aspectRatio(CGFloat(img.width) / CGFloat(max(img.height, 1)), contentMode: .fit).frame(maxWidth: .infinity, maxHeight: 300)
-                    .overlay(alignment: .topLeading) { proof(img, l) }
-                if mode == 2 { Text(L.t("idf.proof.legend")).font(.system(size: 12)).foregroundStyle(Theme.t2) }
-                if !h.perGlyph.isEmpty { PerLetter(line: l, hit: h) }
-                Label11(t: L.t("idf.others"))
-                ScrollView(.horizontal) {
-                    HStack(spacing: 10) {
-                        ForEach(m.hits.prefix(12)) { o in
-                            VStack(alignment: .leading, spacing: 4) {
-                                HStack { Text(o.face.name).font(.system(size: 12, weight: .semibold)).lineLimit(1); Spacer(); Text("\(o.similarity) %").font(.system(size: 12)).foregroundStyle(Theme.t2) }
-                                FontSample(face: o.face, text: l.text, height: 30)
-                                SrcBadge(face: o.face)
-                            }.padding(10).frame(width: 196).background(m.selected == o.id ? Theme.onFill : Theme.card, in: RoundedRectangle(cornerRadius: 10))
-                                .contentShape(Rectangle()).onTapGesture { m.selected = o.id }
-                        }
-                    }
-                }
-            }
-            Spacer(minLength: 0)
-        }
-        .task(id: (m.current?.id ?? "") + (m.line?.text ?? "") + "\(m.excluded.count)") { await draw() }
-    }
-
-    func draw() async {
-        guard let h = m.current, let img = m.image, let l = m.effectiveLine, let f = await FMIndex.shared.font(h.face, size: 100) else { over = nil; return }
-        over = FMDraw.overlay(l, font: f, size: CGSize(width: img.width, height: img.height))
-    }
-
-    @ViewBuilder func proof(_ img: CGImage, _ l: FMLine) -> some View {
-        let ns = NSImage(cgImage: img, size: NSSize(width: img.width, height: img.height))
-        let base = Image(nsImage: ns).resizable().aspectRatio(contentMode: .fit)
-        let blue = Color(red: 0.17, green: 0.5, blue: 0.82), orange = Color(red: 0.82, green: 0.41, blue: 0.17)
-        GeometryReader { g in
-            let fit = AVMakeRectFit(CGSize(width: img.width, height: img.height), in: g.size)
-            ZStack(alignment: .topLeading) {
-                switch mode {
-                case 0:
-                    base.frame(width: fit.width, height: fit.height)
-                    ZStack {
-                        Rectangle().fill(m.bgColor)
-                        if let over { Image(nsImage: over).resizable().renderingMode(.template).foregroundStyle(m.inkColor) }
-                    }.frame(width: fit.width, height: fit.height)
-                        .mask(HStack(spacing: 0) { Color.clear.frame(width: fit.width * split); Color.black })
-                    Rectangle().fill(Color.white).frame(width: 2, height: fit.height).offset(x: fit.width * split - 1)
-                    Circle().fill(Color.white).frame(width: 26, height: 26).overlay(Image(systemName: "arrow.left.and.right").font(.system(size: 11, weight: .bold)).foregroundStyle(Color.black))
-                        .offset(x: fit.width * split - 13, y: fit.height / 2 - 13)
-                        .gesture(DragGesture().onChanged { v in split = max(0.02, min(0.98, v.location.x / fit.width)) })
-                case 1:
-                    base.frame(width: fit.width, height: fit.height)
-                    if let over { Image(nsImage: over).resizable().renderingMode(.template).foregroundStyle(blue.opacity(0.62)).frame(width: fit.width, height: fit.height) }
-                default:
-                    base.grayscale(1).colorMultiply(orange).brightness(l.darkOnLight ? 0.15 : 0).frame(width: fit.width, height: fit.height)
-                    if let over { Image(nsImage: over).resizable().renderingMode(.template).foregroundStyle(blue).blendMode(.multiply).frame(width: fit.width, height: fit.height) }
-                }
-            }
-            .frame(width: fit.width, height: fit.height)
-            .clipShape(RoundedRectangle(cornerRadius: 10))
-            .contentShape(Rectangle())
-            .gesture(mode == 0 ? DragGesture(minimumDistance: 0).onChanged { v in split = max(0.02, min(0.98, v.location.x / fit.width)) } : nil)
         }
     }
 }
@@ -1142,7 +1194,7 @@ private struct SheetView: View {
                             Text("\(h.similarity) %").lineLimit(1).font(.system(size: 13)).monospacedDigit().frame(width: 52, height: 46)
                                 .background(m.selected == h.id ? Theme.onFill : Theme.card, in: RoundedRectangle(cornerRadius: 6))
                         }
-                        .contentShape(Rectangle()).onTapGesture { m.selected = h.id }
+                        .contentShape(Rectangle()).onTapGesture { m.pick(h.id) }
                     }
                 }
             }
@@ -1150,41 +1202,11 @@ private struct SheetView: View {
     }
 }
 
-// MARK: avis de l'IA et autres sites
-
-private struct AIBox: View {
-    @ObservedObject var m = IdentifyModel.shared
-    var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack { Text(L.t("idf.ai.title")).font(.system(size: 13, weight: .semibold)); if m.aiState == .loading { ProgressView().controlSize(.mini); Text(L.t("idf.ai.loading")).font(.system(size: 12)).foregroundStyle(Theme.t2) } }
-            if case .failed(let e) = m.aiState { Text(e).font(.system(size: 12)).foregroundStyle(Theme.warn) }
-            if !m.ai.isEmpty {
-                FlowLayout(spacing: 6) {
-                    ForEach(m.ai) { s in
-                        let mine = m.inLibrary(s)
-                        Button { if !mine { m.openSite(IdentifyBridge.myFonts(s.name)) } } label: {
-                            HStack(spacing: 4) {
-                                Text(s.name).font(.system(size: 12, weight: .semibold))
-                                Text(mine ? L.t("idf.ai.inlib") : "\(s.confidence) %").font(.system(size: 11)).foregroundStyle(mine ? Theme.ok : Theme.t2)
-                            }.padding(.horizontal, 10).padding(.vertical, 4).background(Theme.ctl, in: Capsule())
-                        }.buttonStyle(.plain).help(s.note + (mine ? "" : " · " + L.t("idf.ai.search")))
-                    }
-                }
-            }
-        }.frame(maxWidth: .infinity, alignment: .leading).padding(12).background(Theme.onFill, in: RoundedRectangle(cornerRadius: 10))
-    }
+/// Pour les essais : les fenêtres que SwiftUI ne montre pas dans la capture du panneau.
+enum IdfPreview {
+    @MainActor static func settings() -> AnyView { AnyView(SettingsPopover()) }
+    @MainActor static func detail() -> AnyView { AnyView(DetailSheet(isPresented: .constant(true))) }
 }
-
-private struct MoreBox: View {
-    @ObservedObject var m = IdentifyModel.shared
-    var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 8) { Text(L.t("idf.more")).font(.system(size: 13, weight: .semibold)); Text(L.t("idf.more.note")).font(.system(size: 12)).foregroundStyle(Theme.t2).lineLimit(2) }
-            HStack(spacing: 6) { ForEach(IdentifyBridge.sites) { p in Button(p.name) { m.openSite(p) }.buttonStyle(IdfButton()) } }
-        }.frame(maxWidth: .infinity, alignment: .leading).padding(12).background(Theme.onFill, in: RoundedRectangle(cornerRadius: 10))
-    }
-}
-
 
 /// Numéro de la tâche en cours, lisible depuis n'importe quel fil.
 final class JobGate: @unchecked Sendable {

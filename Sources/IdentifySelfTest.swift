@@ -211,6 +211,22 @@ enum IdentifySelfTest {
             m.load(img, remember: false); wait({ m.phase == .done }, 60)
             check("annuler : leçon oubliée", !m.memoryApplied && m.line?.text.hasPrefix("B") == true)
         }
+        // Parcours au clavier et choix de l'utilisateur : ↓ passe à la suivante, ↑ revient, la liste ne reprend pas la main.
+        if let img = sign("Hamburgefonstiv", font: "Futura", size: 90, angle: 0) {
+            m.load(img, remember: false); wait({ m.phase == .done }, 60)
+            let first = m.current?.id
+            m.step(1); let second = m.current?.id
+            check("↓ passe à la police suivante", second != nil && second != first)
+            m.step(-1)
+            check("↑ revient à la précédente", m.current?.id == first)
+            m.step(-1)
+            check("↑ au début de la liste : reste sur la première", m.current?.id == first)
+            m.step(2); let third = m.current?.id
+            m.setText(m.line?.text ?? ""); m.toggleExcluded(2); wait({ m.phase == .done }, 10); RunLoop.main.run(until: Date().addingTimeInterval(0.8))
+            check("choix de l'utilisateur gardé après un nouveau classement", m.current?.id == third)
+            m.toggleExcluded(2); RunLoop.main.run(until: Date().addingTimeInterval(0.8))
+            m.lineIndex = 0
+        }
         // Choix de la police : elle remonte pour une écriture proche.
         if let img = sign("Hamburgefonstiv", font: "Futura", size: 90, angle: 0) {
             m.load(img, remember: false); wait({ m.phase == .done }, 60)
@@ -252,15 +268,26 @@ enum IdentifySelfTest {
         // Captures.
         for (name, scheme) in [("sombre", ColorScheme.dark), ("clair", .light)] {
             NSApp.appearance = NSAppearance(named: scheme == .dark ? .darkAqua : .aqua)
-            for v in ["list", "proof", "sheet"] {
-                m.view = IdentifyModel.View3(rawValue: v)!
-                shot(dir.appendingPathComponent("idf_\(v)_\(name).png"), scheme)
-            }
+            shot(dir.appendingPathComponent("idf_vue_\(name).png"), scheme)
+            shotView(IdfPreview.settings(), 470, 620, dir.appendingPathComponent("idf_reglages_\(name).png"), scheme)
+            shotView(IdfPreview.detail(), 860, 600, dir.appendingPathComponent("idf_detail_\(name).png"), scheme)
             let keep = m.image
             m.reset(); shot(dir.appendingPathComponent("idf_vide_\(name).png"), scheme)
             if let keep { m.load(keep, remember: false); wait({ m.phase == .done }, 60) }
         }
         print(ok ? "TOUT OK" : "DES ÉCHECS")
+    }
+
+    /// Capture d'une vue seule (réglages, détail).
+    static func shotView(_ view: AnyView, _ w: CGFloat, _ h: CGFloat, _ url: URL, _ scheme: ColorScheme) {
+        let host = NSHostingView(rootView: view.environment(\.colorScheme, scheme)); host.frame = NSRect(x: 0, y: 0, width: w, height: h)
+        let win = NSWindow(contentRect: host.frame, styleMask: [.borderless], backing: .buffered, defer: false)
+        win.appearance = NSApp.appearance; win.contentView = host; win.layoutIfNeeded()
+        RunLoop.main.run(until: Date().addingTimeInterval(1.0))
+        if let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) {
+            host.cacheDisplay(in: host.bounds, to: rep)
+            try? rep.representation(using: .png, properties: [:])?.write(to: url)
+        }
     }
 
     static func shot(_ url: URL, _ scheme: ColorScheme) {

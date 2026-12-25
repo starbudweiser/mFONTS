@@ -21,15 +21,17 @@ struct FontSpec {
     var italicAngle = 0.0
     var glyphs: [FontGlyph]     // sans .notdef : ajouté en tête par l'écrivain
     var gsub = GSUBSpec()
+    var linked = false          // lettres liées par le moteur de liaisons : noté dans le numéro de version, pour ne pas lier deux fois
     var kern: [(String, String, Int)] = []   // glyphe gauche, glyphe droit, valeur (unités)
 }
 
-/// Règle contextuelle (GSUB 6, format 3) : un glyphe d'entrée, entouré de classes avant / après, remplacé par la table simple `lookup`.
+/// Règle contextuelle (GSUB 6, format 3) : un glyphe d'entrée, entouré de classes avant / après, remplacé par la table simple `lookup`
+/// (nil : la règle arrête la recherche sans rien changer).
 struct ChainRule {
     var backtrack: [Set<String>] = []   // [0] = glyphe juste avant
     var input: Set<String>
     var lookahead: [Set<String>] = []   // [0] = glyphe juste après
-    var lookup: Int
+    var lookup: Int?
 }
 
 /// Substitutions par noms de glyphes : tables simples (référencées), puis tables contextuelles de la fonction `calt`.
@@ -39,6 +41,9 @@ struct GSUBSpec {
 }
 
 enum FontWriter {
+    /// Même marque que mPLUME (FontFile.kt).
+    static let linkedMark = "; liaisons"
+
     // MARK: entrée
 
     /// Un glyphe hors des bornes du format (coordonnées int16, 65 535 points) est vidé plutôt que d'écrire une police invalide.
@@ -203,9 +208,22 @@ enum FontWriter {
             var end = -1
             for c in contours { end += c.count; g.u16(UInt16(clamping: end)) }
             g.u16(0)                                   // pas d'instructions
-            for p in pts { g.append(p.on ? 1 : 0) }    // drapeaux : coordonnées en int16
-            var px = 0; for p in pts { g.i16(Int16(clamping: p.x - px)); px = p.x }
-            var py = 0; for p in pts { g.i16(Int16(clamping: p.y - py)); py = p.y }
+            // Écarts courts sur un octet et drapeaux répétés, comme le prévoit le format.
+            var flags: [UInt8] = [], xs = Data(), ys = Data(), px = 0, py = 0
+            func put(_ d: Int, _ o: inout Data, _ short: UInt8, _ same: UInt8) -> UInt8 {
+                if d == 0 { return same }
+                if abs(d) < 256 { o.append(UInt8(abs(d))); return short | (d > 0 ? same : 0) }
+                o.i16(Int16(clamping: d)); return 0
+            }
+            for p in pts { flags.append((p.on ? 1 : 0) | put(p.x - px, &xs, 2, 16) | put(p.y - py, &ys, 4, 32)); px = p.x; py = p.y }
+            var i = 0
+            while i < flags.count {
+                var r = 0
+                while r < 255, i + r + 1 < flags.count, flags[i + r + 1] == flags[i] { r += 1 }
+                if r > 1 { g.append(flags[i] | 8); g.append(UInt8(r)) } else { r = 0; g.append(flags[i]) }
+                i += r + 1
+            }
+            g.append(xs); g.append(ys)
             while g.count % 4 != 0 { g.append(0) }
             glyf.append(g)
         }
@@ -302,7 +320,7 @@ enum FontWriter {
 
     static func name(_ s: FontSpec) -> Data {
         let recs: [(UInt16, String)] = [(1, s.family), (2, s.style), (3, "mFONTS: \(s.family) \(s.style) \(s.version)"), (4, "\(s.family) \(s.style)"),
-                                         (5, "Version \(s.version)"), (6, postScriptName(s.family) + "-" + s.style.filter { $0.isASCII && ($0.isLetter || $0.isNumber) })]
+                                         (5, "Version \(s.version)" + (s.linked ? linkedMark : "")), (6, postScriptName(s.family) + "-" + s.style.filter { $0.isASCII && ($0.isLetter || $0.isNumber) })]
         var strings = Data(), d = Data()
         d.u16(0); d.u16(UInt16(recs.count)); d.u16(UInt16(6 + recs.count * 12))
         for (id, str) in recs {
@@ -349,7 +367,7 @@ enum FontWriter {
         d.i16(Int16(s.ascender)); d.i16(Int16(s.descender)); d.i16(Int16(s.lineGap))
         d.u16(UInt16(max(s.ascender, fb.yMax))); d.u16(UInt16(max(-s.descender, -fb.yMin)))
         d.u32(1); d.u32(0)                         // page de code Latin 1
-        d.i16(Int16(s.xHeight)); d.i16(Int16(s.capHeight)); d.u16(0); d.u16(32); d.u16(s.gsub.chains.isEmpty ? 0 : 2)   // usMaxContext : glyphe + contexte de calt
+        d.i16(Int16(s.xHeight)); d.i16(Int16(s.capHeight)); d.u16(0); d.u16(32); d.u16(s.gsub.chains.isEmpty ? 0 : s.linked ? 3 : 2)   // usMaxContext : glyphe + contexte de calt
         return d
     }
 
@@ -418,15 +436,15 @@ extension FontWriter {
             let subs: [Data] = rules.compactMap { r in
                 func ids(_ set: Set<String>) -> [Int] { Array(Set(set.compactMap { gid[$0] })).sorted() }
                 let back = r.backtrack.map(ids), inp = ids(r.input), ahead = r.lookahead.map(ids)
-                guard !inp.isEmpty, r.lookup < s.singles.count, !back.contains(where: \.isEmpty), !ahead.contains(where: \.isEmpty) else { return nil }
+                guard !inp.isEmpty, (r.lookup ?? 0) < s.singles.count, !back.contains(where: \.isEmpty), !ahead.contains(where: \.isEmpty) else { return nil }
                 let covs = back + [inp] + ahead
-                var o = 2 + 2 + 2 * back.count + 2 + 2 + 2 + 2 * ahead.count + 2 + 4, offs: [Int] = [], body = Data()
+                var o = 2 + 2 + 2 * back.count + 2 + 2 + 2 + 2 * ahead.count + 2 + (r.lookup == nil ? 0 : 4), offs: [Int] = [], body = Data()
                 for c in covs { offs.append(o); let cd = coverage(c); body.append(cd); o += cd.count }
                 var st = Data(); st.u16(3)
                 st.u16(UInt16(back.count)); for i in 0..<back.count { st.u16(UInt16(offs[i])) }
                 st.u16(1); st.u16(UInt16(offs[back.count]))
                 st.u16(UInt16(ahead.count)); for i in 0..<ahead.count { st.u16(UInt16(offs[back.count + 1 + i])) }
-                st.u16(1); st.u16(0); st.u16(UInt16(r.lookup))
+                if let l = r.lookup { st.u16(1); st.u16(0); st.u16(UInt16(l)) } else { st.u16(0) }
                 st.append(body)
                 return st
             }

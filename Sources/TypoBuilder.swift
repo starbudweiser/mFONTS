@@ -34,6 +34,7 @@ enum TypoBuilder {
         var alternates = 0, kerning = 0, joinForms = 0
         var composed: [(String, FontGlyph)] = []
         var joined = false
+        var cursive = false              // les lettres ont leurs traits d'attaque et de sortie, ou la feuille de texte est liée
         var harmonized = false
         var text: TextStats?
     }
@@ -206,7 +207,6 @@ enum TypoBuilder {
         rep.harmonized = harmonized
         let text = sorted.compactMap(\.text).first
         rep.text = text
-        let pen = max(0.2, min(2.0, sorted.compactMap(\.penMM).first ?? 0.55)) * unitsPerMM
 
         // 1. Accents composés : majuscules (et minuscules manquantes) = lettre + accent seul.
         if o.compose {
@@ -222,10 +222,13 @@ enum TypoBuilder {
         }
         rep.empty = sorted.flatMap(\.empty).filter { raw[$0] == nil }
 
-        // 2. Approches : mesurées sur la feuille de texte quand l'écriture n'est pas liée.
-        let joined = o.joins ?? (text?.joined ?? false)
+        // 2. Approches : mesurées sur la feuille de texte.
+        // Écriture liée : d'après les traits d'attaque et de sortie des lettres, ou d'après la feuille de texte.
+        let hand = Liaison.style(raw.mapValues(\.path))
+        rep.cursive = (hand?.cursive ?? false) || (text?.joined ?? false)
+        let joined = (o.joins ?? rep.cursive) && hand != nil
         rep.joined = joined
-        let sb = joined ? 40.0 : (text?.letterGapMM).map { max(20, min(110, $0 * unitsPerMM / 2)) } ?? side
+        let sb = (text?.letterGapMM).map { max(20, min(110, $0 * unitsPerMM / 2)) } ?? side
         let measured = { (n: String) in sides[n] != nil }
         func finish(_ g: FontGlyph) -> FontGlyph {
             let (l, r) = measured(g.name) ? (Double(sides[g.name]!.left), Double(sides[g.name]!.right)) : (sb, sb)
@@ -252,48 +255,36 @@ enum TypoBuilder {
             if !odd.isEmpty { rules.append(ChainRule(backtrack: [odd], input: baseNames, lookup: 0)) }
             gsub.chains.append(rules)
         }
-        // 4. Liaisons : chaque minuscule reçoit une forme d'attaque, de milieu et de fin, reliées à la hauteur mesurée.
-        if joined {
-            let hy = max(0.08, min(0.85, text?.liaison ?? 0.3)) * xU
-            let byName = Dictionary(glyphs.map { ($0.name, $0) }, uniquingKeysWith: { a, _ in a })
-            let family = lowerKeys.compactMap { k in byName[name(k)].map { (name(k), $0) } } + altList.filter { lowerKeys.contains($0.0) }.map { ($0.1.name, $0.1) }
-            var maps: [[String: String]] = [[:], [:], [:]]
-            for (n, g) in family {
-                for (i, suf, entry, exit) in [(0, ".init", false, true), (1, ".medi", true, true), (2, ".fina", true, false)] {
-                    let f = FontGlyph(name: n + suf, unicodes: [], advance: g.advance, path: connect(g, entry: entry, exit: exit, hy: hy, pen: pen))
-                    glyphs.append(f); maps[i][n] = f.name
-                }
-            }
-            rep.joinForms = family.count * 3
-            let base = gsub.singles.count
-            gsub.singles += maps
-            let F = Set(family.map(\.0)), all = F.union(maps.flatMap(\.values))
-            gsub.chains.append([ChainRule(backtrack: [all], input: F, lookahead: [F], lookup: base + 1),
-                                ChainRule(backtrack: [all], input: F, lookup: base + 2),
-                                ChainRule(input: F, lookahead: [F], lookup: base)])
+        // 4. Liaisons : traits d'attaque et de sortie prolongés jusqu'à un raccord commun (voir Liaison).
+        var linked = Liaison.Result()
+        if joined, let hand {
+            linked = Liaison.link(&glyphs, &gsub, letters: order.map { (name($0), $0) } + altList.map { ($0.1.name, $0.0) }, hand)
+            rep.joinForms = linked.forms
         }
         // 5. Crénage par profils.
         var kern: [(String, String, Int)] = []
         if o.kerning {
             let lowerNames = Set(lowerKeys.map(name)).union(altList.filter { lowerKeys.contains($0.0) }.map(\.1.name))
             let punct = Set(".,;:!?'\u{2019}\"«»()-/\u{2026}".map { name(String($0)) })
+            let form = { (n: String) in Liaison.suffixes.contains { n.hasSuffix($0) } }
+            let base = { (n: String) -> String in form(n) ? String(n.dropLast(5)) : n }
             let kernable = glyphs.filter { g in
-                guard !g.name.hasSuffix(".medi"), g.name != "space" else { return false }
+                // Une lettre reliée ne se décale pas : seules ses formes de début, de fin et isolée se crènent avec ce qui n'est pas lié.
+                guard !linked.letters.contains(g.name), !g.name.hasSuffix(".medh"), g.name != "space" else { return false }
                 if let u = g.unicodes.first, let s = Unicode.Scalar(u) { let c = Character(s); return c.isLetter || c.isNumber || punct.contains(g.name) }
-                return g.name.hasSuffix(".alt") || g.name.hasSuffix(".init") || g.name.hasSuffix(".fina")
+                return g.name.hasSuffix(".alt") || form(g.name) && !linked.caps.contains(base(g.name))
             }
-            let lowerish = { (n: String) in lowerNames.contains(n) || n.hasSuffix(".init") || n.hasSuffix(".fina") }
+            let lowerish = { (n: String) in lowerNames.contains(base(n)) }
             // Au plus 400 glyphes crénés (le calcul croît au carré) : les formes de liaison passent en dernier.
-            let capped = Array((kernable.filter { !$0.name.contains(".init") && !$0.name.contains(".fina") } + kernable.filter { $0.name.contains(".init") || $0.name.contains(".fina") }).prefix(400))
+            let capped = Array((kernable.filter { !form($0.name) } + kernable.filter { form($0.name) }).prefix(400))
             // Deux lettres aux approches mesurées sont déjà espacées d'après leur blanc réel : pas de crénage entre elles.
-            let base = { (n: String) -> String in n.components(separatedBy: ".init").first!.components(separatedBy: ".fina").first! }
             kern = kerning(capped, gap: 2 * sb, skip: { a, b in (joined && lowerish(a) && lowerish(b)) || (measured(base(a)) && measured(base(b))) })
             rep.kerning = kern.count
         }
         let ascender = Int((TypoCell.capHeight + TypoCell.accentZone) * unitsPerMM)
         var spec = FontSpec(family: family, ascender: ascender, descender: -Int(TypoCell.descender * unitsPerMM),
                             lineGap: Int(xU * 0.25), xHeight: Int(xU), capHeight: Int(TypoCell.capHeight * unitsPerMM), glyphs: glyphs)
-        spec.gsub = gsub; spec.kern = kern
+        spec.gsub = gsub; spec.kern = kern; spec.linked = !linked.letters.isEmpty
         rep.glyphs = glyphs.count
         return (spec, rep)
     }
@@ -317,28 +308,6 @@ enum TypoBuilder {
         let r = p.boundingBoxOfPath
         var back = CGAffineTransform(translationX: -r.minX, y: 0)
         return FontGlyph(name: name(char), unicodes: char.unicodeScalars.map(\.value), advance: Int(r.width.rounded()), path: p.copy(using: &back) ?? p)
-    }
-
-    /// Ajoute un trait d'attaque (depuis le bord gauche) et/ou de sortie (jusqu'au bord droit), à la hauteur `hy`.
-    static func connect(_ g: FontGlyph, entry: Bool, exit: Bool, hy: Double, pen: Double) -> CGPath {
-        let pts = points(g.path), A = Double(g.advance), win = 0.4 * xU
-        guard !pts.isEmpty else { return g.path }
-        let near = pts.filter { abs($0.y - hy) < win }, pool = near.isEmpty ? pts : near
-        let add = CGMutablePath()
-        func stroke(_ s: CGPoint, _ e: CGPoint) {
-            let d = e.x - s.x, c = CGMutablePath()
-            c.move(to: s)
-            c.addCurve(to: e, control1: CGPoint(x: s.x + d * 0.45, y: s.y + (e.y - s.y) * 0.1), control2: CGPoint(x: e.x - d * 0.45, y: e.y - (e.y - s.y) * 0.1))
-            add.addPath(c.copy(strokingWithWidth: pen, lineCap: .round, lineJoin: .round, miterLimit: 4))
-        }
-        if exit, let p = pool.max(by: { $0.x - 0.5 * abs($0.y - hy) < $1.x - 0.5 * abs($1.y - hy) }) {
-            stroke(CGPoint(x: p.x - pen * 0.4, y: p.y), CGPoint(x: A + pen * 0.15, y: hy))
-        }
-        if entry, let q = pool.min(by: { $0.x + 0.5 * abs($0.y - hy) < $1.x + 0.5 * abs($1.y - hy) }) {
-            stroke(CGPoint(x: -pen * 0.15, y: hy), CGPoint(x: q.x + pen * 0.4, y: q.y))
-        }
-        let u = g.path.union(add, using: .winding)
-        return u.isEmpty ? g.path : u
     }
 
     /// Points le long d'un contour (pas de `step` unités environ), courbes comprises.

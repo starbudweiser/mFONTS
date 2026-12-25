@@ -285,8 +285,13 @@ extension TypoSelfTest {
         let jid = Dictionary(js.glyphs.enumerated().map { ($1.name, CGGlyph($0 + 1)) }, uniquingKeysWith: { a, _ in a })
         if let jf = font(FontWriter.ttf(js)) {
             let g = glyphIDs(jf, "anne a")
-            check("liaisons : a.init n.medi n.medi e.fina, puis a isolé (\(jr.joinForms) formes)",
-                  g == [jid["uni0061.init"], jid["uni006E.medi"], jid["uni006E.medi"], jid["uni0065.fina"], jid["space"], jid["uni0061"]].compactMap { $0 })
+            // Selon la sortie (haute ou basse) de la lettre d'avant : n ou n.medh, e.fina ou e.finh.
+            func one(_ i: Int, _ names: String...) -> Bool { g.indices.contains(i) && names.contains { jid[$0] == g[i] } }
+            check("liaisons : a de début, n et n reliés, e de fin, puis a isolé (\(jr.joinForms) formes)",
+                  g.count == 6 && one(0, "uni0061.init") && one(1, "uni006E", "uni006E.medh") && one(2, "uni006E", "uni006E.medh")
+                  && one(3, "uni0065.fina", "uni0065.finh") && one(4, "space") && one(5, "uni0061.isol"))
+            check("liaisons : police marquée, refusée une deuxième fois", { do { _ = try LiaisonFont.link(FontWriter.ttf(js)) { $0 }; return false } catch { return error as? LiaisonFont.Bad == .linked } }())
+            check("liaisons en solo : écriture détachée laissée telle quelle", { do { _ = try LiaisonFont.link(FontWriter.ttf(TypoBuilder.spec(family: "x", faces: fg).0)) { $0 }; return false } catch { return error as? LiaisonFont.Bad == .apart } }())
             specimen(jf, "Elles entrent tranquillement dans la maison.", dir.appendingPathComponent("mon_ecriture_liee.png"))
         } else { check("police liée relue", false) }
         // Écriture liée reconnue sur la feuille de texte (script attaché).

@@ -39,6 +39,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if let i = CommandLine.arguments.firstIndex(of: "--selftest-harmonize"), i + 2 < CommandLine.arguments.count {
             TypoSelfTest.harmonize(URL(fileURLWithPath: CommandLine.arguments[i + 1]), dir: URL(fileURLWithPath: CommandLine.arguments[i + 2])); NSApp.terminate(nil); return
         }
+        if let i = CommandLine.arguments.firstIndex(of: "--selftest-liaison"), i + 2 < CommandLine.arguments.count {
+            LiaisonSelfTest.run(URL(fileURLWithPath: CommandLine.arguments[i + 1]), dir: URL(fileURLWithPath: CommandLine.arguments[i + 2])); NSApp.terminate(nil); return
+        }
         if let i = CommandLine.arguments.firstIndex(of: "--selftest-typo"), i + 1 < CommandLine.arguments.count {
             TypoSelfTest.run(dir: URL(fileURLWithPath: CommandLine.arguments[i + 1])); NSApp.terminate(nil); return
         }
@@ -47,6 +50,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             StoreSelfTest.banner(to: URL(fileURLWithPath: CommandLine.arguments[i + 1])); NSApp.terminate(nil); return
         }
         if CommandLine.arguments.contains("--selftest-store") { StoreSelfTest.run(migrate: CommandLine.arguments.contains("--migrate")); NSApp.terminate(nil); return }
+        if let i = CommandLine.arguments.firstIndex(of: "--selftest-signature"), i + 1 < CommandLine.arguments.count {
+            SignSelfTest.run(URL(fileURLWithPath: CommandLine.arguments[i + 1])); NSApp.terminate(nil); return
+        }
         if let i = CommandLine.arguments.firstIndex(of: "--selftest-ink"), i + 1 < CommandLine.arguments.count {
             InkSelfTest.run(URL(fileURLWithPath: CommandLine.arguments[i + 1])); NSApp.terminate(nil); return
         }

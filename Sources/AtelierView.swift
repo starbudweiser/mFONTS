@@ -61,7 +61,12 @@ final class Atelier: ObservableObject {
             var found: [(String, Result<TypoBuilder.FaceGlyphs, Error>)] = []
             for u in urls {
                 if u.pathExtension.lowercased() == "mplume" {
-                    found.append((u.lastPathComponent, Result { try PlumeImport.read(u) }))
+                    let sig = SignArt.fromPlume(u)
+                    if let sig { await MainActor.run { SignStore.shared.receive(sig); self.message = L.t("sig.received") } }
+                    let read = Result { try PlumeImport.read(u) }
+                    // Un envoi qui ne porte qu'une signature n'est pas une erreur.
+                    if sig != nil, case .failure(let e) = read, case PlumeError.empty = e { continue }
+                    found.append((u.lastPathComponent, read))
                     continue
                 }
                 // Une page à la fois : rendue, lue, puis libérée.
@@ -179,9 +184,10 @@ final class Atelier: ObservableObject {
         else { preview = nil }
     }
 
-    var fileBase: String {
-        let safe = String(familyName.map { "/:\\?%*|\"<>".contains($0) ? "-" : $0 }).trimmingCharacters(in: CharacterSet(charactersIn: ". "))
-        return (safe.isEmpty ? "-" : safe) + " " + FontWriter.fingerprint(familyName)
+    var fileBase: String { Self.fileBase(familyName) }
+    static func fileBase(_ family: String) -> String {
+        let safe = String(family.map { "/:\\?%*|\"<>".contains($0) ? "-" : $0 }).trimmingCharacters(in: CharacterSet(charactersIn: ". "))
+        return (safe.isEmpty ? "-" : safe) + " " + FontWriter.fingerprint(family)
     }
     var installURL: URL { Self.folder.appendingPathComponent(fileBase + ".ttf") }
     /// Dossier de la bibliothèque « Mes écritures » (les essais automatiques gardent l'ancien dossier).
@@ -314,6 +320,7 @@ struct AtelierView: View {
     @State private var dropping = false
     @State private var savingPDF = false
     @State var writing = false
+    @State var signing = false
 
     var body: some View {
         VStack(spacing: 0) {
@@ -347,6 +354,7 @@ struct AtelierView: View {
         }
         .background(Theme.bg)
         .sheet(isPresented: $writing) { InkCaptureView(shown: $writing) }
+        .sheet(isPresented: $signing) { SignatureView(shown: $signing) }
         .sheet(isPresented: $savingPDF) { SavePDFSheet(shown: $savingPDF).presentationBackground(Theme.bg) }
         .onAppear {
             // La liaison ne démarre qu'à l'ouverture de l'Atelier : pas de demande d'autorisation réseau ou Bluetooth sans raison.
@@ -386,6 +394,8 @@ struct AtelierView: View {
                         HStack { Spacer(); Button(L.t("ink.card.open")) { writing = true }.buttonStyle(ABtn(kind: 1)) }
                     }
                 }.fixedSize(horizontal: false, vertical: true)
+                card { SignatureCard(open: $signing) }
+                card { LiaisonCard(a: a) }
                 // Ce qui est arrivé : une place par page, et la zone de dépôt.
                 card {
                     HStack {
@@ -551,11 +561,11 @@ struct AtelierView: View {
                 HStack {
                     Text(L.t("ate.opt.joins"))
                     Picker("", selection: $a.options.joins) {
-                        Text(L.t("ate.opt.joins.auto", L.t(a.report?.text?.joined == true ? "ate.text.joined" : "ate.text.apart").lowercased())).tag(Bool?.none)
+                        Text(L.t("ate.opt.joins.auto", L.t(a.report?.cursive == true ? "ate.text.joined" : "ate.text.apart").lowercased())).tag(Bool?.none)
                         Text(L.t("ate.opt.joins.on")).tag(Bool?.some(true))
                         Text(L.t("ate.opt.joins.off")).tag(Bool?.some(false))
                     }.labelsHidden().fixedSize()
-                }
+                }.help(L.t("ate.opt.joins.help"))
                 if let r = a.report {
                     Text(L.t("ate.stats", r.glyphs, r.alternates, r.composed.count, r.kerning)).font(.system(size: 12)).foregroundStyle(Theme.t2)
                 }

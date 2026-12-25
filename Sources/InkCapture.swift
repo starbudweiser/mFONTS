@@ -87,6 +87,10 @@ final class InkPadView: NSView {
     var strokes: [InkStroke] = [] { didSet { needsDisplay = true } }
     var xHeightMM = 6.0 { didSet { needsDisplay = true } }
     var onChange: ([InkStroke]) -> Void = { _ in }
+    /// Mode « signature » : papier clair, encre et épaisseur choisies, échelle fixe d'environ 110 mm de large.
+    struct SignStyle { var weight: Int; var color: Int; var underlay: CGPath? }
+    var sign: SignStyle? { didSet { needsDisplay = true } }
+    private var originX: Double { sign == nil ? 12 : bounds.width * 0.09 }
     private var current: InkStroke = []
     private var start = Date()
     private var last: (CGPoint, Date)?
@@ -104,9 +108,9 @@ final class InkPadView: NSView {
     override var isFlipped: Bool { true }
     override var acceptsFirstResponder: Bool { true }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-    private var baseY: Double { bounds.height * 0.70 }
+    private var baseY: Double { bounds.height * (sign == nil ? 0.70 : 0.64) }
     /// Points par millimètre : la hauteur d'x occupe 27 % de la zone.
-    private var k: Double { max(0.1, bounds.height * 0.27 / xHeightMM) }
+    private var k: Double { sign == nil ? max(0.1, bounds.height * 0.27 / xHeightMM) : max(0.1, bounds.width / 110) }
 
     override func mouseDown(with e: NSEvent) {
         window?.makeFirstResponder(self)
@@ -137,7 +141,7 @@ final class InkPadView: NSView {
             if let (q, t) = last { pr = max(0.25, min(0.85, 0.85 - hypot(p.x - q.x, p.y - q.y) / max(0.001, now.timeIntervalSince(t)) / 2500)) } else { pr = 0.55 }
             last = (p, now)
         }
-        let mm = [Double((p.x - 12) / k), Double((p.y - baseY) / k)]
+        let mm = [Double((p.x - originX) / k), Double((p.y - baseY) / k)]
         current.append([(mm[0] * 1000).rounded() / 1000, (mm[1] * 1000).rounded() / 1000, (Date().timeIntervalSince(start) * 1000).rounded(), (pr * 1000).rounded() / 1000, (tilt * 10).rounded() / 10])
         if current.count > 4000 { current.removeLast() }
         InkMeter.shared.pressure = pr; InkMeter.shared.tilt = tilt
@@ -147,7 +151,7 @@ final class InkPadView: NSView {
     /// Retire les traits touchés par la gomme (à moins de 1,2 mm).
     private func erase(_ e: NSEvent) {
         let p = convert(e.locationInWindow, from: nil)
-        let x = Double((p.x - 12) / k), y = Double((p.y - baseY) / k), r = 1.2
+        let x = Double((p.x - originX) / k), y = Double((p.y - baseY) / k), r = 1.2
         func near(_ a: [Double], _ b: [Double]) -> Bool {      // distance du point au segment
             let dx = b[0] - a[0], dy = b[1] - a[1], l = dx * dx + dy * dy
             let t = l > 0 ? max(0, min(1, ((x - a[0]) * dx + (y - a[1]) * dy) / l)) : 0
@@ -159,7 +163,32 @@ final class InkPadView: NSView {
 
     func undo() { guard !strokes.isEmpty else { return }; strokes.removeLast(); onChange(strokes) }
 
+    private func drawSign(_ st: SignStyle) {
+        NSColor(srgbRed: 0.984, green: 0.969, blue: 0.933, alpha: 1).setFill()
+        NSBezierPath(roundedRect: bounds, xRadius: 10, yRadius: 10).fill()
+        let guide = NSBezierPath(); guide.move(to: NSPoint(x: 16, y: baseY)); guide.line(to: NSPoint(x: bounds.width - 16, y: baseY))
+        guide.setLineDash([2, 4], count: 2, phase: 0)
+        NSColor(srgbRed: 0.56, green: 0.72, blue: 0.82, alpha: 1).setStroke(); guide.stroke()
+        guard let g = NSGraphicsContext.current?.cgContext else { return }
+        let ink = SignArt.color(st.color)
+        if let p = st.underlay {                       // lue sur papier : en mm, y vers le haut
+            var t = CGAffineTransform(a: k, b: 0, c: 0, d: -k, tx: originX, ty: baseY)
+            if let q = p.copy(using: &t) { g.addPath(q); g.setFillColor(ink.cgColor); g.fillPath(using: .winding) }
+        }
+        ink.setStroke(); ink.setFill()
+        for s in strokes + (current.isEmpty ? [] : [current]) {
+            func pt(_ a: [Double]) -> NSPoint { NSPoint(x: originX + a[0] * k, y: baseY + a[1] * k) }
+            func w(_ p: Double) -> CGFloat { CGFloat(SignArt.width(p, st.weight) * k) }
+            if s.count == 1 { let r = w(s[0][3]) / 2; NSBezierPath(ovalIn: NSRect(x: pt(s[0]).x - r, y: pt(s[0]).y - r, width: 2 * r, height: 2 * r)).fill(); continue }
+            for i in 1..<max(1, s.count) {
+                let b = NSBezierPath(); b.lineCapStyle = .round; b.lineWidth = w((s[i - 1][3] + s[i][3]) / 2)
+                b.move(to: pt(s[i - 1])); b.line(to: pt(s[i])); b.stroke()
+            }
+        }
+    }
+
     override func draw(_ dirty: NSRect) {
+        if let sign { drawSign(sign); return }
         let dark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
         (dark ? NSColor(white: 0.11, alpha: 1) : NSColor(srgbRed: 0.97, green: 0.945, blue: 0.89, alpha: 1)).setFill()
         NSBezierPath(roundedRect: bounds, xRadius: 10, yRadius: 10).fill()

@@ -394,8 +394,10 @@ struct AtelierView: View {
                         HStack { Spacer(); Button(L.t("ink.card.open")) { writing = true }.buttonStyle(ABtn(kind: 1)) }
                     }
                 }.fixedSize(horizontal: false, vertical: true)
-                card { SignatureCard(open: $signing) }
-                card { LiaisonCard(a: a) }
+                HStack(alignment: .top, spacing: 12) {
+                    card(fill: true) { SignatureCard(open: $signing) }
+                    card(fill: true) { LiaisonCard(a: a) }
+                }.fixedSize(horizontal: false, vertical: true)
                 // Ce qui est arrivé : une place par page, et la zone de dépôt.
                 card {
                     HStack {

@@ -121,7 +121,8 @@ enum LiaisonFont {
 
 extension Atelier {
     /// Lie la police choisie et ajoute la nouvelle à « Mes écritures », dans le même format que l'original.
-    func linkFont(_ url: URL) async {
+    /// `folder` : dossier d'export choisi (à défaut, le dossier de l'Atelier). Un fichier existant n'est jamais remplacé.
+    func linkFont(_ url: URL, to folder: URL? = nil) async {
         let title = { (n: String) in L.t("lia.name", n) }
         let r = await Task.detached(priority: .userInitiated) { () -> Result<(String, Data, String), Error> in
             Result {
@@ -133,10 +134,13 @@ extension Atelier {
         switch r {
         case .failure(let e): message = L.t((e as? LiaisonFont.Bad ?? .unread).key)
         case .success(let (family, data, ext)):
-            let u = Self.folder.appendingPathComponent(Self.fileBase(family) + "." + ext)
+            let dir = folder ?? Self.folder, base = Self.fileBase(family)
+            var u = dir.appendingPathComponent(base + "." + ext), n = 1
+            while folder != nil && FileManager.default.fileExists(atPath: u.path) { n += 1; u = dir.appendingPathComponent("\(base) \(n).\(ext)") }
             guard u.standardizedFileURL != url.standardizedFileURL, (try? data.write(to: u, options: .atomic)) != nil,
                   Catalog.shared.addFiles([u], library: LibRec(id: "ecritures", name: L.t("ate.lib"), color: "#2C9ED6")) > 0 else { message = L.t("ate.fail"); return }
             message = L.t("ate.done", family)
+            if folder != nil { NSWorkspace.shared.activateFileViewerSelecting([u]) }
         }
     }
 }
@@ -145,20 +149,80 @@ extension Atelier {
 struct LiaisonCard: View {
     @ObservedObject var a: Atelier
     @State private var busy = false
+    @State private var source: URL?
     var body: some View {
-        HStack(spacing: 16) {
-            VStack(alignment: .leading, spacing: 4) {
-                HStack(spacing: 8) { Image(systemName: "link").foregroundStyle(Theme.acc); Text(L.t("lia.title")).font(.system(size: 14, weight: .bold)) }
-                Text(L.t("lia.text")).foregroundStyle(Theme.t2).fixedSize(horizontal: false, vertical: true)
-            }
+        VStack(alignment: .leading, spacing: 8) {
+            Label { Text(L.t("lia.title")).font(.system(size: 14, weight: .bold)) } icon: { Image(systemName: "link").foregroundStyle(Theme.t2) }
+            Text(L.t("lia.text")).foregroundStyle(Theme.t2).fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 0)
-            if busy { ProgressView().controlSize(.small) }
-            Button(L.t("lia.open")) {
-                let p = NSOpenPanel(); p.allowedContentTypes = ["ttf", "otf"].compactMap { UTType(filenameExtension: $0) }
-                guard p.runModal() == .OK, let u = p.url else { return }
-                busy = true
-                Task { await a.linkFont(u); busy = false }
-            }.buttonStyle(ABtn(kind: 1)).disabled(busy)
+            HStack {
+                Spacer()
+                if busy { ProgressView().controlSize(.small) }
+                Button(L.t("lia.open")) {
+                    let p = NSOpenPanel(); p.allowedContentTypes = ["ttf", "otf"].compactMap { UTType(filenameExtension: $0) }
+                    if p.runModal() == .OK { source = p.url }
+                }.buttonStyle(ABtn(kind: 1)).disabled(busy)
+            }
         }
+        .sheet(isPresented: Binding(get: { source != nil }, set: { if !$0 { source = nil } })) {
+            if let u = source {
+                LiaisonSaveSheet(source: u, cancel: { source = nil }) { folder in
+                    source = nil; busy = true
+                    Task { await a.linkFont(u, to: folder); busy = false }
+                }.presentationBackground(Theme.bg)
+            }
+        }
+    }
+}
+
+/// Où exporter la police liée.
+struct LiaisonSaveSheet: View {
+    let source: URL
+    let cancel: () -> Void
+    let save: (URL) -> Void
+    @State private var folder: URL = LiaisonSaveSheet.last
+    static var last: URL {
+        get {
+            var dir: ObjCBool = false
+            if let p = UserDefaults.standard.string(forKey: "liaisonFolder"), FileManager.default.fileExists(atPath: p, isDirectory: &dir), dir.boolValue { return URL(fileURLWithPath: p, isDirectory: true) }
+            return FileManager.default.urls(for: .desktopDirectory, in: .userDomainMask)[0]
+        }
+        set { UserDefaults.standard.set(newValue.path, forKey: "liaisonFolder") }
+    }
+    private var places: [URL] {
+        [FileManager.SearchPathDirectory.desktopDirectory, .documentDirectory, .downloadsDirectory].compactMap { FileManager.default.urls(for: $0, in: .userDomainMask).first }
+    }
+    private func name(_ u: URL) -> String { FileManager.default.displayName(atPath: u.path) }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            Text(L.t("lia.save.title")).font(.system(size: 15, weight: .bold))
+            Text(source.lastPathComponent).foregroundStyle(Theme.t2).lineLimit(1).truncationMode(.middle)
+            HStack(spacing: 12) {
+                Text(L.t("ate.pdf.where")).foregroundStyle(Theme.t2)
+                Menu {
+                    ForEach(places, id: \.self) { u in Button(name(u)) { folder = u } }
+                    Button(L.t("lia.save.origin")) { folder = source.deletingLastPathComponent() }
+                    Divider()
+                    Button(L.t("ate.pdf.other")) { other() }
+                } label: {
+                    Label(name(folder), systemImage: "folder")
+                }.menuStyle(.borderlessButton).fixedSize()
+                .padding(.horizontal, 10).frame(height: 26).background(Theme.ctl, in: RoundedRectangle(cornerRadius: Theme.r))
+                .help(folder.path)
+            }
+            HStack(spacing: 8) {
+                Spacer()
+                Button(L.t("btn.cancel"), action: cancel).buttonStyle(ABtn()).keyboardShortcut(.cancelAction)
+                Button(L.t("lia.save.go")) { Self.last = folder; save(folder) }.buttonStyle(ABtn(kind: 1)).keyboardShortcut(.defaultAction)
+            }
+        }
+        .font(.system(size: 13)).padding(20).frame(width: 440).background(Theme.bg)
+    }
+
+    private func other() {
+        let p = NSOpenPanel(); p.canChooseFiles = false; p.canChooseDirectories = true; p.canCreateDirectories = true
+        p.directoryURL = folder; p.prompt = L.t("ate.pdf.choose")
+        if p.runModal() == .OK, let u = p.url { folder = u }
     }
 }

@@ -397,14 +397,15 @@ struct SignatureCard: View {
     @ObservedObject var s = SignStore.shared
     @Binding var open: Bool
     var body: some View {
-        HStack(spacing: 16) {
-            SignThumb(version: s.doc.versions.compactMap { $0 }.first, weight: s.doc.weight, color: s.doc.color).frame(width: 220, height: 76)
-            VStack(alignment: .leading, spacing: 4) {
-                Text(L.t("sig.title")).font(.system(size: 14, weight: .bold))
-                Text(L.t("sig.card")).foregroundStyle(Theme.t2).fixedSize(horizontal: false, vertical: true)
-            }
+        VStack(alignment: .leading, spacing: 8) {
+            Label { Text(L.t("sig.title")).font(.system(size: 14, weight: .bold)) } icon: { Image(systemName: "signature").foregroundStyle(Theme.t2) }
+            Text(L.t("sig.card")).foregroundStyle(Theme.t2).fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 0)
-            Button(L.t("sig.open")) { open = true }.buttonStyle(ABtn(kind: 1))
+            HStack(alignment: .bottom) {
+                SignThumb(version: s.doc.versions.compactMap { $0 }.first, weight: s.doc.weight, color: s.doc.color).frame(width: 180, height: 62)
+                Spacer(minLength: 8)
+                Button(L.t("sig.open")) { open = true }.buttonStyle(ABtn(kind: 1))
+            }
         }
     }
 }

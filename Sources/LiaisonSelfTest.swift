@@ -38,6 +38,20 @@ enum LiaisonSelfTest {
             while !done { RunLoop.main.run(until: Date().addingTimeInterval(0.05)) }
             MainActor.assumeIsolated { print("Mes écritures : \(((try? FileManager.default.contentsOfDirectory(atPath: Atelier.folder.path)) ?? []).sorted())") }
         }
+        // Export vers un dossier choisi : deux fois de suite, rien n'est remplacé.
+        if (try? LiaisonFont.link(data) { $0 + " liée" }) != nil {
+            let out = dir.appendingPathComponent("export-\(UUID().uuidString.prefix(6))")
+            try? FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
+            var done = false
+            Task { @MainActor in await Atelier.shared.linkFont(file, to: out); await Atelier.shared.linkFont(file, to: out); done = true }
+            while !done { RunLoop.main.run(until: Date().addingTimeInterval(0.05)) }
+            let n = (try? FileManager.default.contentsOfDirectory(atPath: out.path))?.count ?? 0
+            check("export dans le dossier choisi, sans rien remplacer (\(n) fichiers)", n == 2)
+        }
+        MainActor.assumeIsolated {
+            NSApp.appearance = NSAppearance(named: .darkAqua)
+            IdentifySelfTest.shotView(AnyView(LiaisonSaveSheet(source: file, cancel: {}, save: { _ in })), 440, 190, dir.appendingPathComponent("boite.png"), .dark)
+        }
         // La carte de l'Atelier dans la langue du lancement, en clair et en sombre.
         MainActor.assumeIsolated {
             for dark in [false, true] {

@@ -36,8 +36,8 @@ final class PlumeLink: ObservableObject {
     /// Appelé sur le fil principal pour chaque .mplume reçu, déjà écrit en entier (écriture atomique).
     var onReceive: ((URL) -> Void)?
 
-    let folder = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-        .appendingPathComponent("mFONTS/mPLUME", isDirectory: true)
+    /// Dans le dossier de données de l'édition lancée : la version de dev ne touche pas aux envois de la version installée.
+    let folder = Catalog.dataDir.appendingPathComponent("mPLUME", isDirectory: true)
     private var devicesFile: URL { folder.appendingPathComponent("appareils.json") }
     private var listener: NWListener?
     private var ble: PlumeBLE?

@@ -1,5 +1,5 @@
 // mFONTS — import depuis Right Fonts : bibliothèques (.rightfontlibrary), collections et étiquettes (core-v10.db), préférences.
-// Les sources de Right Fonts ne sont jamais modifiées ; les polices sont référencées à leur emplacement.
+// Les sources de Right Fonts ne sont jamais modifiées ; les polices sont ensuite copiées dans les bibliothèques de mFONTS (LibraryStore).
 import Foundation
 
 struct RFLibrary: Identifiable, Hashable, Sendable {

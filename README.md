@@ -2,7 +2,7 @@
 
 ## About
 
-**mFONTS** is a font manager for macOS: libraries, collections, tags, favorites, activation, live preview, and import of Right Fonts libraries, collections and preferences (read-only, fonts are referenced, never copied). Inspired by Right Fonts, not affiliated with it.
+**mFONTS** is a font manager for macOS: libraries, collections, tags, favorites, activation, live preview, and import of Right Fonts libraries, collections and preferences. Each font you add or import is copied into the folder of its mFONTS library; the original file stays where it is, and Right Fonts is never modified. Inspired by Right Fonts, not affiliated with it.
 
 - Authors: Starbudweiser & Claude Code (Anthropic) — MIT License, © 2026 Starbudweiser.
 - Provided as is, without warranty. Part of the **DESKTOP MAC TOOLKIT**.

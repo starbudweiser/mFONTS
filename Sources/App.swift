@@ -254,7 +254,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc func showSettings() {
         if settingsWindow == nil {
             let w = NSWindow(contentRect: .zero, styleMask: [.titled, .closable], backing: .buffered, defer: false)
-            w.title = L.t("menu.settings"); w.isReleasedWhenClosed = false; w.backgroundColor = Theme.nsBg
+            w.title = L.t("menu.settings").replacingOccurrences(of: "…", with: ""); w.isReleasedWhenClosed = false; w.backgroundColor = Theme.nsBg
             w.titlebarAppearsTransparent = NSApp.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) != .darkAqua   // clair sable jusque dans la barre de titre
             w.contentViewController = NSHostingController(rootView: SettingsView())
             w.setContentSize(NSSize(width: 780, height: 600)); w.centerOnScreen(); settingsWindow = w
@@ -283,16 +283,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         file.addItem(withTitle: L.t("menu.openDoc"), action: #selector(openDocument), keyEquivalent: "o").target = self
         fileItem.submenu = file
         let editItem = NSMenuItem(); main.addItem(editItem)
-        let edit = NSMenu(title: "Edit")
-        edit.addItem(withTitle: "Cut", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
-        edit.addItem(withTitle: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
-        edit.addItem(withTitle: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
-        edit.addItem(withTitle: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
+        let edit = NSMenu(title: L.t("menu.edit"))
+        edit.addItem(withTitle: L.t("menu.cut"), action: #selector(NSText.cut(_:)), keyEquivalent: "x")
+        edit.addItem(withTitle: L.t("menu.copy"), action: #selector(NSText.copy(_:)), keyEquivalent: "c")
+        edit.addItem(withTitle: L.t("menu.paste"), action: #selector(NSText.paste(_:)), keyEquivalent: "v")
+        edit.addItem(withTitle: L.t("menu.selectAll"), action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
         editItem.submenu = edit
         let winItem = NSMenuItem(); main.addItem(winItem)
-        let win = NSMenu(title: "Window")
-        win.addItem(withTitle: "Minimize", action: #selector(NSWindow.miniaturize(_:)), keyEquivalent: "m")
-        win.addItem(withTitle: "Close", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+        let win = NSMenu(title: L.t("menu.window"))
+        win.addItem(withTitle: L.t("menu.minimize"), action: #selector(NSWindow.miniaturize(_:)), keyEquivalent: "m")
+        win.addItem(withTitle: L.t("menu.closeWindow"), action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
         let hide = win.addItem(withTitle: L.t("menu.hideToBar"), action: #selector(hideToMenuBar), keyEquivalent: "m"); hide.keyEquivalentModifierMask = [.command, .option]; hide.target = self
         winItem.submenu = win
         NSApp.mainMenu = main

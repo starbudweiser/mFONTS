@@ -118,7 +118,7 @@ final class IdentifyModel: ObservableObject {
     nonisolated static let maxSide = 3000
 
     var line: FMLine? { lines.indices.contains(lineIndex) ? lines[lineIndex] : nil }
-    var elapsedText: String { elapsed < 1 ? "\(max(1, Int(elapsed * 1000))) ms" : String(format: "%.1f s", elapsed) }
+    var elapsedText: String { elapsed < 1 ? "\(max(1, Int(elapsed * 1000))) ms" : String(format: "%.1f s", locale: L.locale, elapsed) }
     var current: FMHit? { hits.first { $0.id == selected } ?? hits.first }
     /// Police suivante ou précédente de la liste affichée (flèches).
     func step(_ d: Int) {

@@ -364,6 +364,13 @@ struct AtelierView: View {
 
     // MARK: 1 · importer
 
+    private var sheetLanguageLabel: some View { Text(L.t("ate.sheet.lang")).foregroundStyle(Theme.t2).lineLimit(1).fixedSize() }
+    private var sheetLanguagePicker: some View {
+        Picker("", selection: $a.lang) { Text("Français").tag("fr"); Text("English").tag("en"); Text("Español").tag("es"); Text("Italiano").tag("it") }
+            .labelsHidden().fixedSize()
+    }
+    private var sheetSaveButton: some View { Button(L.t("ate.sheet.save")) { savingPDF = true }.buttonStyle(ABtn(kind: 1)).fixedSize() }
+
     var importStep: some View {
         ScrollView {
             VStack(spacing: 12) {
@@ -373,12 +380,13 @@ struct AtelierView: View {
                         title("doc.text", L.t("ate.sheet.title"))
                         Text(L.t("ate.sheet.text")).foregroundStyle(Theme.t2).fixedSize(horizontal: false, vertical: true)
                         Spacer(minLength: 0)
-                        HStack {
-                            Text(L.t("ate.sheet.lang")).foregroundStyle(Theme.t2)
-                            Picker("", selection: $a.lang) { Text("Français").tag("fr"); Text("English").tag("en"); Text("Español").tag("es"); Text("Italiano").tag("it") }
-                                .labelsHidden().fixedSize()
-                            Spacer()
-                            Button(L.t("ate.sheet.save")) { savingPDF = true }.buttonStyle(ABtn(kind: 1))
+                        // Libellé trop long pour la carte (français) : il passe au-dessus au lieu d'être coupé lettre par lettre.
+                        ViewThatFits(in: .horizontal) {
+                            HStack { sheetLanguageLabel; sheetLanguagePicker; Spacer(); sheetSaveButton }
+                            VStack(alignment: .leading, spacing: 6) {
+                                sheetLanguageLabel
+                                HStack { sheetLanguagePicker; Spacer(); sheetSaveButton }
+                            }
                         }
                     }
                     card(fill: true) {

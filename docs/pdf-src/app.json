@@ -1,0 +1,15 @@
+{
+  "nom": "mFONTS",
+  "lettre": 0,
+  "accent": "#1c86bb",
+  "version": "1.18.1",
+  "date": ["26 décembre 2026", "December 26, 2026"],
+  "collection": "DESKTOP MAC TOOLKIT",
+  "auteurs": "Starbudweiser & Claude Code (Anthropic)",
+  "licence": "MIT",
+  "depot": "github.com/starbudweiser/mFONTS",
+  "icone": "../../assets/icon-1024.png",
+  "img": "../img",
+  "sortie": "..",
+  "documents": ["presentation", "guide"]
+}

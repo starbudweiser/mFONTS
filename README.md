@@ -10,7 +10,7 @@
 
 **Font health** (bottom of the sidebar) finds what makes Mail and web pages show `[?]`: duplicates of macOS fonts, font files that are gone, orphaned deactivations, and apps still holding removed fonts. The scan is read-only. A repair runs only after you confirm it, deletes no font file and needs no password. mFONTS also blocks a third-party duplicate of a critical macOS font (Arial, Helvetica, Verdana and others) unless you confirm.
 
-**Create a font** (Workshop in the sidebar) turns your handwriting into a font. Print the three-page sheet or fill it in on a tablet, then drop the scan or photos on mFONTS. The companion Android app mPLUME can also send your strokes over Wi-Fi or Bluetooth, after you pair it with a 4-digit code. mFONTS reads your letters, accents, punctuation and a short text, then works out the spacing, joins, kerning and alternate shapes so repeated letters don't look stamped. It exports TTF, OTF and WOFF2, or installs the font directly.
+**Create a font** (Workshop in the sidebar) turns your handwriting into a font. Print the three-page sheet or fill it in on a tablet, then drop the scan or photos on mFONTS. The companion Android app mPLUME can also send your strokes over Wi-Fi or Bluetooth, after you pair it with a 4-digit code. mFONTS reads your letters, accents, punctuation and a short text, then works out the spacing, joins, kerning and alternate shapes so repeated letters don't look stamped. It exports TTF, OTF and WOFF2, or installs the font directly. Joined handwriting runs on with an unbroken stroke, and the letters of a font you already made can be joined afterwards. **My signature** turns one signature into a PNG, a PDF or a TTF font.
 
 Requires macOS 14 or later, on Apple Silicon or Intel.
 

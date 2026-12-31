@@ -3,7 +3,7 @@ import SwiftUI
 import AppKit
 
 struct Integration: Identifiable {
-    enum Kind { case watch, adobe }           // surveillance (accessibilité) / extension dans l'appli
+    enum Kind { case watch, adobe }           // surveillance (API d'accessibilité) / extension dans l'appli
     let id: String                            // clé de AutoActivator.watched
     let name: String
     let kind: Kind

@@ -38,7 +38,7 @@ Filters cover status, style (serif, sans serif, script, monospace, display, symb
 ### On demand
 
 - File > "Open Document via mFONTS…" (⌘O) activates the fonts the document asks for, then opens it.
-- Settings > On demand: watches documents open in Pages, Keynote, Numbers, Word, PowerPoint, Excel, Illustrator, After Effects, Premiere Pro, DaVinci Resolve and Sketch (Accessibility access).
+- Settings > On demand: watches documents open in Pages, Keynote, Numbers, Word, PowerPoint, Excel, Illustrator, After Effects, Premiere Pro, DaVinci Resolve and Sketch. mFONTS only needs access to the apps you tick. On macOS 27.3 or later: System Settings > Privacy & Security > System & App Protection Override, + button, mFONTS, "Choose Apps", then those apps. Earlier: System Settings > Privacy & Security > Accessibility.
 - Photoshop and InDesign: install the mFONTS extension from the same screen and keep mFONTS running.
 - These activations last until the end of the session.
 

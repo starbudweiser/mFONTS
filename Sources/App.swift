@@ -177,6 +177,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if background { NSApp.setActivationPolicy(.accessory); installStatusItem() }
         Catalog.shared.checkFilesAtLaunch()
         DemoData.showHealthIfAsked()
+        SystemAccess.setUp(lang: { L.lang }, why: SystemAccess.codes.map { L.tables[$0]?["access.why"] ?? "" })
         AutoActivator.shared.applyWatch()
         if PluginInstaller.anyInstalled { Bridge.shared.start() }
         timer = Timer.scheduledTimer(withTimeInterval: 600, repeats: true) { _ in Task { @MainActor in Updater.shared.tick(); PortalCatalog.shared.tick() } }

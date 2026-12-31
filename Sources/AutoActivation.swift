@@ -63,6 +63,12 @@ final class AutoActivator {
 
     // MARK: surveillance
 
+    /// Applis cochées et installées : mFONTS n'a besoin de l'accès qu'à celles-là, pas à tout le Mac.
+    static func watchedApps() -> [(name: String, id: String)] {
+        let on = Integrations.enabled
+        return Integrations.detect().filter { on.contains($0.id) }.compactMap { a in Bundle(url: a.url)?.bundleIdentifier.map { (name: a.name, id: $0) } }
+    }
+
     private var activationObserver: NSObjectProtocol?
 
     /// Surveillance seulement quand elle sert : un relevé toutes les 2 s tant qu'une appli surveillée est au premier plan
@@ -71,9 +77,8 @@ final class AutoActivator {
         timer?.invalidate(); timer = nil
         if let o = activationObserver { NSWorkspace.shared.notificationCenter.removeObserver(o); activationObserver = nil }
         guard Self.watchEnabled else { return }
-        if !AXIsProcessTrusted() {
-            _ = AXIsProcessTrustedWithOptions([kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary)
-        }
+        let apps = Self.watchedApps()
+        if !apps.isEmpty, !SystemAccess.allows(apps.map(\.id)) { SystemAccess.ask(.apps(apps)) }
         activationObserver = NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main) { _ in
             MainActor.assumeIsolated { AutoActivator.shared.frontChanged() }
         }
@@ -98,7 +103,7 @@ final class AutoActivator {
     }
 
     private func scan() {
-        guard AXIsProcessTrusted() else { return }
+        guard SystemAccess.state != .none else { return }      // une appli non autorisée ne rend simplement aucune fenêtre
         let enabledKeys = Set(UserDefaults.standard.stringArray(forKey: "autoApps") ?? [])
         for app in NSWorkspace.shared.runningApplications where app.activationPolicy == .regular {
             guard let id = app.bundleIdentifier?.lowercased(), let w = Self.watched.first(where: { id.contains($0.key) }), enabledKeys.contains(w.key) else { continue }

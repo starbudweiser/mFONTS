@@ -38,7 +38,7 @@ Les filtres portent sur le statut, le style (serif, sans serif, script, chasse f
 ### À la demande
 
 - Fichier > « Ouvrir un document via mFONTS… » (⌘O) active les polices demandées puis ouvre le document.
-- Réglages > À la demande : surveillance des documents ouverts dans Pages, Keynote, Numbers, Word, PowerPoint, Excel, Illustrator, After Effects, Premiere Pro, DaVinci Resolve et Sketch (autorisation Accessibilité).
+- Réglages > À la demande : surveillance des documents ouverts dans Pages, Keynote, Numbers, Word, PowerPoint, Excel, Illustrator, After Effects, Premiere Pro, DaVinci Resolve et Sketch. mFONTS n'a besoin d'accéder qu'aux applis cochées. Avec macOS 27.3 ou plus récent : Réglages Système > Confidentialité et sécurité > Ignorer les protections du système et des apps, bouton +, mFONTS, « Choisir des apps », puis ces applis. Avant : Réglages Système > Confidentialité et sécurité > Accessibilité.
 - Photoshop et InDesign : installez l'extension mFONTS depuis le même écran et gardez mFONTS lancé.
 - Ces activations durent jusqu'à la fin de la session.
 

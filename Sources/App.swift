@@ -326,7 +326,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     /// Le menu s'ouvre nous-mêmes sous l'icône (jamais `statusItem.menu`, qui l'ouvre mal sur plusieurs écrans).
     @objc func statusClicked() {
-        guard let b = statusItem?.button else { return }
+        guard let statusItem else { return }
         let cat = Catalog.shared
         let m = NSMenu()
         m.addItem(withTitle: L.t("menu.active", cat.activeCount), action: nil, keyEquivalent: "").isEnabled = false
@@ -347,7 +347,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         m.addItem(withTitle: L.t("menu.settings"), action: #selector(showSettings), keyEquivalent: "").target = self
         m.addItem(withTitle: L.t("menu.about"), action: #selector(showAbout), keyEquivalent: "").target = self
         m.addItem(withTitle: L.t("menu.quit"), action: #selector(NSApplication.terminate(_:)), keyEquivalent: "").target = NSApp
-        m.popUp(positioning: nil, at: NSPoint(x: 0, y: b.isFlipped ? b.bounds.maxY + 4 : -4), in: b)
+        statusItem.socleShow(m)
     }
 
     @objc func toggleFont(_ s: NSMenuItem) {

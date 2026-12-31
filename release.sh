@@ -15,6 +15,7 @@ rm -rf "$DIST"
 DIST="$DIST" "/Volumes/OWC 6To/TAF/DEV/_TOOLS/notarize_app.sh" mFONTS.app
 ZIP="$DIST/mFONTS-$VERSION.zip"
 mv "$DIST/mFONTS.zip" "$ZIP"
+(cd "$DIST" && shasum -a 256 "$(basename "$ZIP")" > "$(basename "$ZIP").sha256")   # sans lui, la mise à jour automatique ignore la version
 
 git tag "$TAG" && git push -q origin "$TAG"
-gh release create "$TAG" "$ZIP" --title "mFONTS $VERSION" --notes "$NOTES"
+gh release create "$TAG" "$ZIP" "$ZIP.sha256" --title "mFONTS $VERSION" --notes "$NOTES"
